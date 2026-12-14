@@ -136,8 +136,9 @@ if (webDist) {
     root: webDist,
     // index.html 不可快取,agent 更新後玩家瀏覽器才會立刻拿到新前端;
     // vite 產出的 JS/CSS 檔名帶雜湊,可交給瀏覽器長快取(靠 etag 重新驗證)。
-    setHeaders: (res, filePath) => {
-      if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache");
+    // @fastify/static 10 起 setHeaders 收到的是 FastifyReply(不是原生 res)。
+    setHeaders: (reply, filePath) => {
+      if (filePath.endsWith(".html")) reply.header("Cache-Control", "no-cache");
     },
   });
   // SPA fallback:前端有自己的路由(例如 /map 全螢幕地圖),直接打這種網址時
