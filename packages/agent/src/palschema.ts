@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import extractZip from "extract-zip";
 import {
   PAL_STATS_TABLE,
   PAL_STAT_KEYS,
@@ -25,6 +24,7 @@ import {
   runtimeWriteText,
 } from "./runtime-files.js";
 import { makeDirInPod, writeFileBytesInPod } from "./k8s-files.js";
+import { safeExtractZip } from "./zip-extract.js";
 
 /**
  * PalSchema 整合(贊助者先行版 pal-stats):
@@ -284,7 +284,7 @@ export async function installPalSchema(rec: InstanceRecord, ctx: DriverContext):
     );
     const ue4ssZip = path.join(tmp, "ue4ss.zip");
     await downloadZip(ue4ss.url, ue4ssZip);
-    await extractZip(ue4ssZip, { dir: win64Dir(root) });
+    await safeExtractZip(ue4ssZip, win64Dir(root));
     if (!fs.existsSync(ue4ssDir(root))) {
       throw new Error("UE4SS 解壓後找不到 UE4SS 目錄,佈局可能有變;可設 PALSERVER_UE4SS_PALWORLD_URL");
     }
@@ -315,7 +315,7 @@ export async function installPalSchema(rec: InstanceRecord, ctx: DriverContext):
     );
     const psZip = path.join(tmp, "palschema.zip");
     await downloadZip(ps.url, psZip);
-    await extractZip(psZip, { dir: ue4ssModsDir(root) });
+    await safeExtractZip(psZip, ue4ssModsDir(root));
     if (!fs.existsSync(palSchemaDir(root))) {
       throw new Error("PalSchema 解壓後找不到 PalSchema 目錄,佈局可能有變;可設 PALSERVER_PALSCHEMA_URL");
     }
@@ -350,7 +350,7 @@ async function installPalSchemaK8s(rec: InstanceRecord, ctx: DriverContext): Pro
     const win64Stage = path.join(tmp, "win64");
     fs.mkdirSync(win64Stage, { recursive: true });
     await downloadZip(ue4ss.url, ue4ssZip);
-    await extractZip(ue4ssZip, { dir: win64Stage });
+    await safeExtractZip(ue4ssZip, win64Stage);
     const stagedUe4ss = fs.existsSync(path.join(win64Stage, "UE4SS"))
       ? "UE4SS"
       : fs.existsSync(path.join(win64Stage, "ue4ss")) ? "ue4ss" : null;
@@ -391,7 +391,7 @@ async function installPalSchemaK8s(rec: InstanceRecord, ctx: DriverContext): Pro
     const psStage = path.join(tmp, "palschema");
     fs.mkdirSync(psStage, { recursive: true });
     await downloadZip(ps.url, psZip);
-    await extractZip(psZip, { dir: psStage });
+    await safeExtractZip(psZip, psStage);
     if (!fs.existsSync(path.join(psStage, "PalSchema"))) {
       throw new Error("PalSchema 解壓後找不到 PalSchema 目錄,佈局可能有變;可設 PALSERVER_PALSCHEMA_URL");
     }
