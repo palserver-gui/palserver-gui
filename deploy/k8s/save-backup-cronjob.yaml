@@ -57,10 +57,11 @@ spec:
                   mkdir -p "$DEST"
                   STAMP=$(date -u +%Y%m%dT%H%M%SZ)
                   OUT="$DEST/world-$STAMP.tar.gz"
-                  # 排除伺服器自有的滾動備份目錄(backup/、world_save_bak/)與 .bak 暫存檔
+                  # 排除伺服器自有的滾動備份目錄(backup/、world_save_bak/)、存檔途中的
+                  # world_save_temp/(寫完即搬走,列清單到打包之間會消失)與 .bak 暫存檔
                   # (與 agent BACKUP_TAR_EXCLUDES 同理念)。
                   cd "$SRC"
-                  find . \( -name backup -o -name world_save_bak \) -type d -prune -o -type f ! -name '*.bak' -print > /tmp/files.lst
+                  find . \( -name backup -o -name world_save_bak -o -name world_save_temp \) -type d -prune -o -type f ! -name '*.bak' -print > /tmp/files.lst
                   if tar -czf "$OUT" -T /tmp/files.lst ; then
                     :
                   else

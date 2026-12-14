@@ -90,10 +90,10 @@ test("rconSaveSucceeded recognises the server's replies", () => {
   assert.equal(rconSaveSucceeded("Unknown command: Save"), false);
 });
 
-test("backup tar excludes the server's rolling backup/ and *.bak but keeps the live world", async () => {
+test("backup tar excludes the server's rolling backup/, save temp dir and *.bak but keeps the live world", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "palserver-backup-"));
   const world = path.join(dir, "world");
-  for (const d of ["Players", "backup/world/2026.01.01-00.00.00", "backup/local", "world_save_bak"]) {
+  for (const d of ["Players", "backup/world/2026.01.01-00.00.00", "backup/local", "world_save_bak", "world_save_temp"]) {
     fs.mkdirSync(path.join(world, d), { recursive: true });
   }
   fs.writeFileSync(path.join(world, "Level.sav"), "level");
@@ -103,6 +103,7 @@ test("backup tar excludes the server's rolling backup/ and *.bak but keeps the l
   fs.writeFileSync(path.join(world, "backup/world/2026.01.01-00.00.00", "Level.sav"), "rolling");
   fs.writeFileSync(path.join(world, "backup/local", "Level.sav"), "rolling");
   fs.writeFileSync(path.join(world, "world_save_bak", "Level.sav"), "bak");
+  fs.writeFileSync(path.join(world, "world_save_temp", "Level.sav"), "half-written");
   const archive = path.join(dir, "out.tar.gz");
   await execFileP("tar", ["-czf", archive, "-C", world, ...BACKUP_TAR_EXCLUDES.map((e) => `--exclude=${e}`), "."]);
   const listing = (await execFileP("tar", ["-tzf", archive])).stdout

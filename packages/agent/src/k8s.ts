@@ -412,10 +412,15 @@ export const k8sDriver: ServerDriver = {
       );
       // Wait for Pod to exist, then write ini. On first boot DepotDownloader
       // creates the dir; on subsequent boots it validates (fast). Retry until exec works.
+      // The ini lives on the PVC, so after a plain stop/start it already holds
+      // these settings and the server booted with them: rewriting it and
+      // restarting would only boot the server a second time.
+      let iniChanged = true;
       await retryWineSettingsSync(
         async () => {
           await makeDirInPod(rec, iniDir);
-          await writeFileInPod(rec, iniRelPath, iniContent);
+          iniChanged = await readFileInPod(rec, iniRelPath).then((current) => current !== iniContent, () => true);
+          if (iniChanged) await writeFileInPod(rec, iniRelPath, iniContent);
         },
         () => observeStart(),
       );
@@ -424,7 +429,7 @@ export const k8sDriver: ServerDriver = {
       // agent instance state.
       fs.mkdirSync(ctx.instanceDir, { recursive: true });
       fs.writeFileSync(path.join(ctx.instanceDir, "world-applied.json"), JSON.stringify(rec.settings));
-      wineRestartRequired = !podWasRunning;
+      wineRestartRequired = !podWasRunning && iniChanged;
     } else {
       const { applyEnvPatchK8s } = await import("./k8s-env-patch.js");
       await applyEnvPatchK8s(rec, rec.settings).catch(() => {});
@@ -444,10 +449,7 @@ export const k8sDriver: ServerDriver = {
         await applyEngineIniK8s(rec, false).catch(() => {});
       } else {
         const engineRestartBaseline = await applyOptionalK8sConfigRestart(
-          async () => {
-            await applyEngineIniK8s(rec, false);
-            return true;
-          },
+          () => applyEngineIniK8s(rec, false),
           () => restartK8sContainer(
             captureRestartBaseline,
             () => rolloutRestart(rec),
@@ -876,17 +878,20 @@ async function statefulSetHasRunningPod(
 const k8sEngineIni = (rec: InstanceRecord): string =>
   `Pal/Saved/Config/${configPlatformDir(rec)}/Engine.ini`;
 
-/** Re-apply managed Engine.ini into the running Pod, then kill PID 1 to restart. */
-export async function applyEngineIniK8s(rec: InstanceRecord, restart = true): Promise<void> {
-  if (!rec.engineSettings || Object.keys(rec.engineSettings).length === 0) return;
+/** Re-apply managed Engine.ini into the running Pod, then kill PID 1 to restart.
+ * Returns false when the file already held these settings (nothing to restart for). */
+export async function applyEngineIniK8s(rec: InstanceRecord, restart = true): Promise<boolean> {
+  if (!rec.engineSettings || Object.keys(rec.engineSettings).length === 0) return false;
   const kc = loadKubeConfig();
   const coreApi = kc.makeApiClient(k8s.CoreV1Api);
   const podName = await findPodName(coreApi, rec.k8sNamespace!, rec.k8sStatefulSet!).catch(() => null);
-  if (!podName) return;
+  if (!podName) return false;
   const existing = await readFileInPod(rec, k8sEngineIni(rec)).catch(() => "");
   const merged = mergeEnginePatch(existing, rec.engineSettings!);
+  if (merged === existing) return false;
   await writeFileInPod(rec, k8sEngineIni(rec), merged);
   if (restart) await execInPod(rec, ["sh", "-c", "kill 1"]);
+  return true;
 }
 
 export function buildRolloutPatch(

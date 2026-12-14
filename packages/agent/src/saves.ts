@@ -497,10 +497,12 @@ export async function flushWorld(rec: InstanceRecord): Promise<{ ok: boolean; er
  * autosave copies (`backup/world/<stamp>`, `backup/local`): on a large world
  * it is several times the live save and it is exactly what the server is
  * rewriting while we tar — GNU tar then exits non-zero with "file removed
- * before we read it" and the whole backup fails. `*.bak` / `world_save_bak`
+ * before we read it" and the whole backup fails. `world_save_temp` is where the
+ * server writes a save before moving it into place, so its files vanish
+ * mid-archive the same way. `*.bak` / `world_save_bak`
  * are transient copies some setups leave beside Level.sav. A restore never
  * needed any of these: the live world is Level.sav + LevelMeta.sav + Players/. */
-export const BACKUP_TAR_EXCLUDES = ["backup", "world_save_bak", "*.bak"] as const;
+export const BACKUP_TAR_EXCLUDES = ["backup", "world_save_bak", "world_save_temp", "*.bak"] as const;
 
 export async function createBackup(
   rec: InstanceRecord,
