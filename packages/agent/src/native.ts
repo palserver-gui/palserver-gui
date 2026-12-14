@@ -3,7 +3,6 @@ import path from "node:path";
 import os from "node:os";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
-import extractZip from "extract-zip";
 import { buildLaunchArgs, type InstallError, type InstanceStats, type InstanceStatus, type WorldSettings } from "@palserver/shared";
 import type { DriverContext, ServerDriver } from "./driver.js";
 import type { InstanceRecord } from "./store.js";
@@ -12,6 +11,7 @@ import { mergeEnginePatch } from "./engine-ini-merge.js";
 import { rest } from "./restapi.js";
 import { emitAgentEvent } from "./events.js";
 import { DATA_DIR } from "./env.js";
+import { safeExtractZip } from "./zip-extract.js";
 import { serverPlatform, configPlatformDir } from "./platform.js";
 
 const execFileP = promisify(execFile);
@@ -275,7 +275,7 @@ async function ensureDepotDownloader(): Promise<string> {
   fs.writeFileSync(zipPath, buf);
   // Plain `tar` can't extract zip on most Linux distros (GNU tar has no zip
   // support; only bsdtar on Windows 10+/macOS does), so use a JS zip reader.
-  await extractZip(zipPath, { dir: tmpDir });
+  await safeExtractZip(zipPath, tmpDir, { label: `DepotDownloader-${platform}-${arch}.zip` });
   fs.rmSync(zipPath);
   const tmpBin = path.join(tmpDir, binName);
   const st = fs.statSync(tmpBin, { throwIfNoEntry: false });
