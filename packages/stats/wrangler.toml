@@ -9,8 +9,8 @@ main = "src/worker.ts"
 compatibility_date = "2026-12-08"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
-# 切換 stats.iosoftware.ai 時打開(DNS 上舊的 Tunnel CNAME 要先刪掉,否則部署會失敗):
-# routes = [{ pattern = "stats.iosoftware.ai", custom_domain = true }]
+# stats.iosoftware.ai 是這個 Worker 的自訂網域(2026-12-15 從 mac-a 的 Tunnel 切過來)
+routes = [{ pattern = "stats.iosoftware.ai", custom_domain = true }]
 
 [vars]
 AFDIAN_PLAN_IDS = "bd3bee5c838611f1bbe052540025c377"
