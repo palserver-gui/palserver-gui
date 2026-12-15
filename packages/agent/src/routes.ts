@@ -108,7 +108,6 @@ import {
 import { getPalDefenderConfig, writePalDefenderConfig } from "./paldefender-config.js";
 import { getPlayerDetail, getPdPlayers, getPdGuilds, getPdGuild, getPdRestStatus, setPdRestEnabled, setPdRestPort, provisionPdToken, deleteBase, sendPdAlert, summonPal, summonNpc } from "./paldefender-rest.js";
 import { mergeKnownPlayers } from "./player-roster.js";
-import { setTelemetryEnabled, telemetryStatus, track } from "./telemetry.js";
 import { licenseStatus, setLicenseKey, clearLicenseKey, featureEnabled } from "./license.js";
 import { giveCustomPal } from "./pals.js";
 import { applyUpdate, getUpdateStatus, setUpdatePrefs, type UpdateOps } from "./self-update.js";
@@ -520,14 +519,6 @@ export function registerRoutes(
     return reply;
   });
 
-  // 匿名使用統計(遙測)開關。收集內容與原則見 PRIVACY.md;envDisabled=true 表示
-  // 被 PALSERVER_TELEMETRY=0 強制停用,GUI 開關無效。
-  app.get("/api/telemetry", async () => telemetryStatus());
-  app.put("/api/telemetry", async (req) => {
-    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
-    return setTelemetryEnabled(enabled);
-  });
-
   // 系統 / 網路設定:可從面板改,寫進 data-dir/settings.json,重啟 agent 後生效。
   // 每欄 envLocked=true 表示被環境變數鎖定(env > settings.json),面板顯示為灰化不可改。
   app.get("/api/settings", async () => ({
@@ -762,7 +753,6 @@ export function registerRoutes(
     if (rec.backend === "docker") {
       dockerOps.writeConfig(store.instanceDir(rec.id), settings);
     }
-    track("instance_created");
     reply.code(201);
     return toSummary(rec);
   });
@@ -1127,7 +1117,6 @@ export function registerRoutes(
     if (!result) return toSummary(getOr404(initial.id));
     if (result.started) {
       supervisor.noteManualState(result.rec.id, true);
-      track("server_started");
     } else {
       supervisor.noteManualState(result.rec.id, false);
     }
@@ -1202,7 +1191,6 @@ export function registerRoutes(
     const current = getOr404(rec.id);
     if ((await driverOf(current).status(current, ctxOf(current))).status === "running") {
       supervisor.noteManualState(current.id, true);
-      track("server_started");
     }
     return toSummary(current);
   });
@@ -1291,7 +1279,6 @@ export function registerRoutes(
       store.remove(created.id);
       throw err;
     }
-    track("instance_created");
     reply.code(201);
     return toSummary(created);
   });

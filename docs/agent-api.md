@@ -82,8 +82,6 @@ HTTP 狀態碼。
 | `GET /api/settings` | — | 系統/網路設定,每欄帶 `{ value, envLocked }` | `envLocked=true` 表示被環境變數鎖定,面板應顯示為灰化 |
 | `PUT /api/settings` | `{ requireToken?, tls?, agentPort?, agentHost?, webOrigins?, autoOpenBrowser?, bootStart? }` | 更新後設定 | 寫入 data-dir/settings.json,多數欄位需重啟 agent 生效 |
 | `GET /api/system-review` | — (贊助限定 `dashboard-stats`) | 主機硬體+網路實測與健檢評分 | |
-| `GET /api/telemetry` | — | 匿名遙測開關狀態 | `envDisabled=true` 表示被 `PALSERVER_TELEMETRY=0` 強制停用 |
-| `PUT /api/telemetry` | `{ enabled }` | 更新後狀態 | |
 | `POST /api/translate` | `{ q: string[], tl: string }` | 譯文陣列(對應輸入順序) | 日誌翻譯用;結果記憶體快取,同句不重複呼叫 Google |
 | `GET /api/update` | `?force=1` 可選 | 型別 `AgentUpdateStatus` | GUI 自我更新狀態;`force=1` 略過 6 小時檢查快取 |
 | `POST /api/update/apply` | — | `202` + `{ applying, latestVersion }` | 換版會重啟行程;之後輪詢 `GET /api/update` 看 `phase`/`lastError` |

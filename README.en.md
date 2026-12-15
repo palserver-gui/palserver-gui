@@ -173,8 +173,7 @@ The agent has exactly one door: **loopback is unauthenticated; everything else n
 | `PALSERVER_TLS` | unset | `=1` serves HTTPS (self-signed cert auto-generated under `<data-dir>/tls`; bring your own if you like) |
 | `PALSERVER_WEB_ORIGINS` | empty | Comma-separated web origins allowed cross-origin, for standalone public web deployments |
 | `PALSERVER_AUTO_UPDATE` | unset | `=0` disables GUI self-update entirely (not even checks) |
-| `PALSERVER_TELEMETRY` | unset | `=0` force-disables anonymous usage stats |
-| `PALSERVER_STATS_URL` | official endpoint | Point at your own stats backend |
+| `PALSERVER_STATS_URL` | official endpoint | Point at your own backend (license checks, public map) |
 | `PALSERVER_GITHUB_REPO` | `io-software-ai/palserver-gui` | Which repo's Releases self-update watches |
 | `PALSERVER_IMAGE_VANILLA` | `palserver/vanilla:latest` | Image used by the docker backend |
 
@@ -227,11 +226,9 @@ Safety: refuses to update without the checksum file; refuses when not running as
 refuses while a server install is in progress (the downloader is a child process — restarting would kill it); a failed
 swap restores the old executable.
 
-### Privacy & anonymous stats
+### Privacy
 
-The GUI reports **anonymous** usage counts (installs, servers created/started, unique players) to understand adoption.
-No personal data, IPs, server names or save contents; player identifiers are sent as one-way hashes only.
-Opt out in Settings, or force-disable with `PALSERVER_TELEMETRY=0`. Full details: **[PRIVACY.md](PRIVACY.md)**.
+The GUI does not collect any usage statistics (anonymous usage stats were removed in 2026-12). Full details: **[PRIVACY.md](PRIVACY.md)**.
 
 ---
 
@@ -247,7 +244,7 @@ the agent; the browser only talks to the agent.
 | `packages/agent` | Fastify daemon: REST + WebSocket API, process management, RCON, backups, mod installs, self-update |
 | `packages/web` | React 18 + Vite + Tailwind 4 web UI |
 | `packages/shared` | Shared zod schemas & API types (world settings, instance contracts) |
-| `packages/stats` | Cloudflare Worker + D1, anonymous stats collector |
+| `packages/stats` | Cloud backend: sponsor licenses, public map |
 | `images/vanilla` | Linux PalServer image for the docker backend (bundles DepotDownloader) |
 | `images/dev-stub` | Fake PalServer for development on Apple Silicon |
 | `deperated/` | The v1 Electron app, kept only as UX/i18n reference; not part of the workspace |

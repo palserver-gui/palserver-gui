@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { FiX, FiCopy, FiCheck, FiRefreshCw, FiSmartphone, FiKey, FiWifi, FiTrash2, FiStar, FiEye, FiEyeOff, FiSun, FiShield, FiHeart, FiExternalLink } from "react-icons/fi";
 import type { LicenseStatus } from "@palserver/shared";
-import type { AgentClient, Connection, TelemetryStatus, AgentSettingsStatus, AgentSettingsPatch } from "./api";
+import type { AgentClient, Connection, AgentSettingsStatus, AgentSettingsPatch } from "./api";
 import { copyText } from "./clipboard";
-import { PrivacyModal } from "./PrivacyModal";
 import { UpdateCard } from "./UpdateCard";
 import { useI18n } from "./i18n";
 import { SHOW_SPONSOR_FEATURES } from "./flags";
@@ -32,8 +31,6 @@ export function SettingsModal({
   const [addrs, setAddrs] = useState<{ ip: string; vpn: string | null }[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [showToken, setShowToken] = useState(false);
-  const [telemetry, setTelemetry] = useState<TelemetryStatus | null>(null);
-  const [showPrivacy, setShowPrivacy] = useState(false);
   const [lic, setLic] = useState<LicenseStatus | null>(null);
   const [licInput, setLicInput] = useState("");
   const [licBusy, setLicBusy] = useState(false);
@@ -45,7 +42,6 @@ export function SettingsModal({
   useEffect(() => {
     client.pairingCode().then((r) => setCode(r.pairingCode)).catch(() => setCode(null));
     client.agentAddresses().then((r) => setAddrs(r.addresses)).catch(() => setAddrs([]));
-    client.telemetry().then(setTelemetry).catch(() => setTelemetry(null));
     client.license().then(setLic).catch(() => setLic(null));
   }, [client]);
 
@@ -341,41 +337,6 @@ export function SettingsModal({
         {/* 安全 / 網路設定(進階,可折疊) */}
         <SecuritySettings client={client} />
 
-        {/* 匿名使用統計 */}
-        {telemetry && (
-          <div className="border-t border-line pt-3">
-            <h3 className="text-sm font-extrabold">{t("匿名使用統計")}</h3>
-            <p className="mt-1 text-xs text-ink-muted">
-              {t("回報匿名的使用計數(安裝數、伺服器建立/啟動數、不重複玩家數),幫助我們了解使用規模。")}
-              <b className="text-ink">{t("不含任何個資、IP、伺服器名稱或存檔內容")}</b>{t(",詳見")}
-              <button className="underline underline-offset-2 hover:text-pal" onClick={() => setShowPrivacy(true)}>
-                {t("隱私權政策")}
-              </button>
-              。
-            </p>
-            {telemetry.envDisabled ? (
-              <p className="mt-2 rounded-xl bg-card-soft px-3 py-2 text-xs text-ink-muted">
-                {t("已由環境變數")} <span className="font-mono">PALSERVER_TELEMETRY=0</span> {t("強制停用。")}
-              </p>
-            ) : (
-              <label className="mt-2 flex items-center gap-2 text-[13px] font-bold text-ink-muted">
-                <input
-                  type="checkbox"
-                  className="accent-(--color-pal)"
-                  checked={telemetry.enabled}
-                  onChange={(e) => {
-                    void client
-                      .setTelemetry(e.target.checked)
-                      .then(setTelemetry)
-                      .catch(() => {});
-                  }}
-                />
-                {t("參與匿名使用統計")}
-              </label>
-            )}
-          </div>
-        )}
-        {showPrivacy && <PrivacyModal onClose={() => setShowPrivacy(false)} />}
         {showThemes && <ThemePicker entitled={!!lic?.valid} onClose={() => setShowThemes(false)} />}
 
         {/* 清除暫存資料 */}

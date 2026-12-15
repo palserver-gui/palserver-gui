@@ -169,8 +169,7 @@ agent 只有一道门:**本机(loopback)免验证,其他一律要 token。**
 | `PALSERVER_TLS` | 未设 | `=1` 以 HTTPS 监听(自签凭证自动生成于 `<data-dir>/tls`,也可放自己的) |
 | `PALSERVER_WEB_ORIGINS` | 空 | 允许跨源连接的网站来源(逗号分隔),给独立部署的公开 web 站用 |
 | `PALSERVER_AUTO_UPDATE` | 未设 | `=0` 完全禁用 GUI 自我更新(连检查都不做) |
-| `PALSERVER_TELEMETRY` | 未设 | `=0` 强制禁用匿名使用统计 |
-| `PALSERVER_STATS_URL` | 官方统计端点 | 改成自架的统计后端 |
+| `PALSERVER_STATS_URL` | 官方云端端点 | 改成自架的后端(授权验证、公开地图) |
 | `PALSERVER_GITHUB_REPO` | `io-software-ai/palserver-gui` | 自我更新要看哪个 repo 的 Releases |
 | `PALSERVER_IMAGE_VANILLA` | `palserver/vanilla:latest` | docker 后端用的映像 |
 
@@ -217,11 +216,9 @@ docker compose up -d          # 见 docker-compose.yml
 安全设计:没有校验档就拒绝更新;非免安装可执行文件(例如开发模式)拒绝自我更新;有服务器正在安装文件时拒绝更新
 (下载器是 agent 的子进程,重启会中断它);换档失败会把旧可执行文件搬回去。
 
-### 隐私与匿名统计
+### 隐私
 
-GUI 会回报**匿名**的使用计数(安装数、服务器创建/启动数、不重复玩家数),用来了解使用规模。
-不含个人信息、IP、服务器名称或存档内容;玩家识别码只发送单向哈希。
-可在「设置」关闭,或 `PALSERVER_TELEMETRY=0` 强制禁用。完整说明:**[PRIVACY.md](PRIVACY.md)**。
+GUI 不收集任何使用统计(2026-12 起已移除匿名使用统计)。完整说明:**[PRIVACY.md](PRIVACY.md)**。
 
 ---
 
@@ -236,7 +233,7 @@ GUI 会回报**匿名**的使用计数(安装数、服务器创建/启动数、�
 | `packages/agent` | Fastify daemon:REST + WebSocket API、进程管理、RCON、备份、模组安装、自我更新 |
 | `packages/web` | React 18 + Vite + Tailwind 4 的 Web UI |
 | `packages/shared` | 共用的 zod schema 与 API 类型(世界设置、实例契约) |
-| `packages/stats` | Cloudflare Worker + D1,匿名统计收集端 |
+| `packages/stats` | 云端后端:赞助者授权、公开地图 |
 | `images/vanilla` | docker 后端用的 Linux PalServer 映像(内含 DepotDownloader) |
 | `images/dev-stub` | 假的 PalServer,给 Apple Silicon 开发用 |
 | `deperated/` | v1 的 Electron 版,只留作 UX/i18n 参考,不属于这个 workspace |

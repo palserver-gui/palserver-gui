@@ -73,14 +73,6 @@ export interface Connection {
   token: string;
 }
 
-/** 匿名使用統計(遙測)狀態 — 對應 agent 的 GET/PUT /api/telemetry。 */
-export interface TelemetryStatus {
-  enabled: boolean;
-  /** true = 被 PALSERVER_TELEMETRY=0 強制停用,GUI 開關無效。 */
-  envDisabled: boolean;
-  installId: string;
-}
-
 /** 系統/網路設定的單一欄位:目前生效值 + 是否被環境變數鎖定。 */
 export interface AgentSettingField<T> {
   value: T;
@@ -281,15 +273,6 @@ export class AgentClient {
   /** 開始更新。agent 會下載、驗證、換檔後重啟自己 —— 之後輪詢 updateStatus()。 */
   applyUpdate(): Promise<{ applying: boolean; latestVersion: string | null }> {
     return this.request("/api/update/apply", { method: "POST" });
-  }
-
-  /** 匿名使用統計(遙測)目前狀態。envDisabled=true 表示被環境變數強制停用。 */
-  telemetry(): Promise<TelemetryStatus> {
-    return this.request("/api/telemetry");
-  }
-
-  setTelemetry(enabled: boolean): Promise<TelemetryStatus> {
-    return this.request("/api/telemetry", { method: "PUT", body: JSON.stringify({ enabled }) });
   }
 
   /** 系統 / 網路設定(對應 GET/PUT /api/settings)。改動寫進 agent 的 settings.json,重啟後生效。 */

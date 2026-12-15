@@ -1,11 +1,25 @@
-# 已退役:統計後端 2026-10 搬到 Zeabur(Node + SQLite,見 README.md),Worker 已不存在。
-# 這個檔只留著讓 wrangler 找得到舊 D1(備份),例如再匯出一次:
-#   npx wrangler d1 export palserver-stats --remote --output=data/d1-export.sql
-# 不要再 `wrangler deploy`:src/ 現在是 Node 程式,不能跑在 Workers 上。
+# 雲端後端(2026-12 起):Cloudflare Worker + D1,網域 stats.iosoftware.ai(Worker 自訂網域)。
+# 入口 src/worker.ts;Node 版(src/server.ts + Dockerfile)只留給本機開發。
+# 機密(ADMIN_TOKEN、BMC_WEBHOOK_SECRET、AFDIAN_USER_ID、AFDIAN_TOKEN、BREVO_API_KEY)用
+# `pnpm exec wrangler secret put <名稱>` 設定,不進 git。
+# 部署:push 到 main、CI 全過後由 deploy job 執行;手動:`pnpm exec wrangler deploy`。
 name = "palserver-stats"
-compatibility_date = "2026-07-01"
+account_id = "1c6c437db30b2992549e81c3db985e36"
+main = "src/worker.ts"
+compatibility_date = "2026-12-08"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+# stats.iosoftware.ai 是這個 Worker 的自訂網域(2026-12-15 從 mac-a 的 Tunnel 切過來)
+routes = [{ pattern = "stats.iosoftware.ai", custom_domain = true }]
+
+[vars]
+AFDIAN_PLAN_IDS = "bd3bee5c838611f1bbe052540025c377"
+AFDIAN_API_BASE = "https://ifdian.net"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "palserver-stats"
-database_id = "6b74f8a7-78aa-4876-a8fc-371ee983e4d2"
+database_name = "palserver-stats-2026"
+database_id = "0f8663e4-3068-42f9-96e4-afcbd86f7d88"
+
+[observability]
+enabled = true
