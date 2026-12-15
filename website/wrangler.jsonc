@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  // palserver GUI 官網:Next.js 靜態匯出到 out/,以 Cloudflare Workers 靜態資源(新版 Cloudflare Pages)提供。
+  // 部署由 CI 的 deploy job 執行(push 到 main 且檢查全過);手動:`npm run build && npx wrangler@4 deploy`。
+  "name": "palserver-gui",
+  "account_id": "1c6c437db30b2992549e81c3db985e36",
+  "compatibility_date": "2026-12-08",
+  "assets": {
+    "directory": "./out",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash"
+  },
+  "routes": [{ "pattern": "palserver-gui.iosoftware.ai", "custom_domain": true }],
+  "workers_dev": true,
+  "observability": { "enabled": true }
+}

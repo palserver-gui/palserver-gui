@@ -1,6 +1,6 @@
 /**
  * palserver 雲端後端:贊助者授權(含 BMC / 愛發電)與公開地圖分享。
- * HTTP 伺服器與 DB 開檔在 server.ts,這裡只有 fetch 風格的路由與處理邏輯。
+ * 入口:Cloudflare Workers 用 worker.ts,本機 Node 版用 server.ts;這裡只有 fetch 風格的路由與處理邏輯。
  * (2026-12 起不再收集匿名使用統計:/api/event、/api/stats 已移除。)
  *
  * 隱私原則:不記錄 IP(節流只存雜湊)、不存任何可識別個人的資料。詳見 repo 根目錄的 PRIVACY.md。
@@ -12,10 +12,10 @@ import type { Db } from "./db.ts";
 
 export interface Env {
   DB: Db;
-  /** 發/管理贊助者識別碼的管理密鑰(Zeabur 環境變數 ADMIN_TOKEN)。
+  /** 發/管理贊助者識別碼的管理密鑰(Worker secret ADMIN_TOKEN)。
    * 沒設時 /api/license/issue 與 /reset 一律拒絕。 */
   ADMIN_TOKEN?: string;
-  /** Buy Me a Coffee webhook 簽章密鑰(Zeabur 環境變數 BMC_WEBHOOK_SECRET)。 */
+  /** Buy Me a Coffee webhook 簽章密鑰(Worker secret BMC_WEBHOOK_SECRET)。 */
   BMC_WEBHOOK_SECRET?: string;
   /** 愛發電(Afdian/ifdian.net)開發者頁的 user_id 與 API Token。
    *  webhook 本身沒有簽章,收到通知後必須用 Token 算 sign 回打 query-order 驗真,
@@ -27,7 +27,7 @@ export interface Env {
   /** 選填:愛發電開放 API 網域,預設 https://afdian.com(舊域 afdian.net 已停用);
    *  帳號在 ifdian.net 可覆寫成 https://ifdian.net。三者同一套系統。 */
   AFDIAN_API_BASE?: string;
-  /** Brevo(app.brevo.com)交易信 API key(Zeabur 環境變數 BREVO_API_KEY);沒設就不寄碼(仍會建碼)。 */
+  /** Brevo(app.brevo.com)交易信 API key(Worker secret BREVO_API_KEY);沒設就不寄碼(仍會建碼)。 */
   BREVO_API_KEY?: string;
   /** 寄件信箱(需先在 Brevo 驗證寄件者/網域),預設 palserver-gui@iosoftware.ai。 */
   BREVO_FROM_EMAIL?: string;
