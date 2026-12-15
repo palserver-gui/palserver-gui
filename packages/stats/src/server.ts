@@ -86,11 +86,9 @@ const sqlite = openDatabase();
 
 const env: Env = {
   DB: new Db(sqlite),
-  // 以下三個預設值沿用 Worker 時代 wrangler.toml 的 [vars]。
-  GITHUB_REPO: process.env.GITHUB_REPO ?? "io-software-ai/palserver-gui",
+  // 以下兩個預設值沿用 Worker 時代 wrangler.toml 的 [vars]。
   AFDIAN_PLAN_IDS: process.env.AFDIAN_PLAN_IDS ?? "bd3bee5c838611f1bbe052540025c377",
   AFDIAN_API_BASE: process.env.AFDIAN_API_BASE ?? "https://ifdian.net",
-  GITHUB_TOKEN: process.env.GITHUB_TOKEN,
   ADMIN_TOKEN: process.env.ADMIN_TOKEN,
   BMC_WEBHOOK_SECRET: process.env.BMC_WEBHOOK_SECRET,
   AFDIAN_USER_ID: process.env.AFDIAN_USER_ID,

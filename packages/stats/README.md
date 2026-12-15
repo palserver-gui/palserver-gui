@@ -1,7 +1,10 @@
-# @palserver/stats — 匿名使用統計後端
+# @palserver/stats — 雲端後端(授權與公開地圖)
 
-Node + SQLite(部署在 Mac 上的自架 Zeabur),收集 palserver GUI 的匿名使用統計(隱私原則見根目錄
-[PRIVACY.md](../../PRIVACY.md)),並彙總 GitHub Releases 下載數;同時負責贊助者識別碼與公開地圖快照。
+Node + SQLite(部署在 Mac 上的自架 Zeabur),負責贊助者識別碼(含 Buy Me a Coffee、愛發電)與公開地圖快照
+(隱私原則見根目錄 [PRIVACY.md](../../PRIVACY.md))。
+
+> 2026-12 起不再收集匿名使用統計:`/api/event`、`/api/stats` 與 agent 端的回報都已移除。舊資料庫裡的
+> `installs` / `players` / `counters` / `meta` 表不再使用,見 [schema.sql](schema.sql) 開頭的說明。
 
 > 2026-10 從 Cloudflare Worker + D1 搬過來。處理邏輯([src/index.ts](src/index.ts))沒變,
 > [src/db.ts](src/db.ts) 是 node:sqlite 上的 D1 相容層,[src/server.ts](src/server.ts) 是 HTTP 入口。
@@ -11,8 +14,6 @@ Node + SQLite(部署在 Mac 上的自架 Zeabur),收集 palserver GUI 的匿名�
 
 | 方法 | 路徑 | 說明 |
 | --- | --- | --- |
-| `POST` | `/api/event` | agent 回報事件:`hello`(啟動)、`instance_created`、`server_started`、`players_seen`(玩家雜湊批次) |
-| `GET` | `/api/stats` | 公開彙總:`downloads` / `admins` / `players` / `instancesCreated` / `serverStarts` |
 | `POST` | `/api/map/publish` | agent 每 60 秒推送地圖快照,見下方「公開地圖快照」 |
 | `GET` | `/api/map/snapshot` | 公開讀取地圖快照(viewer 頁用) |
 | `POST` | `/api/map/unpublish` | 服主下架地圖快照 |
@@ -59,8 +60,7 @@ log:Zeabur 介面,或 `limactl shell mac-a -- sudo k3s kubectl -n palserver-stat
 | `BMC_WEBHOOK_SECRET` | Buy Me a Coffee webhook 簽章密鑰 |
 | `AFDIAN_USER_ID` / `AFDIAN_TOKEN` | 愛發電開發者頁的 user_id 與 API Token |
 | `BREVO_API_KEY` | 寄贊助碼信 |
-| `GITHUB_TOKEN` | 選填,GitHub 下載數 API 限流時用(fine-grained PAT,public repo 唯讀) |
-| `GITHUB_REPO` / `AFDIAN_PLAN_IDS` / `AFDIAN_API_BASE` | 選填,預設值見 `src/server.ts` |
+| `AFDIAN_PLAN_IDS` / `AFDIAN_API_BASE` | 選填,預設值見 `src/server.ts` |
 | `RESTORE_URL` | 只在搬家時用:DB 檔不存在時先下載這個 SQL dump 匯入,匯完即刪 |
 
 ### 備份與還原

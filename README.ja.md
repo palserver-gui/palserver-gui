@@ -172,8 +172,7 @@ agent の入口はひとつだけ:**ループバックは認証不要、それ�
 | `PALSERVER_TLS` | 未設定 | `=1` で HTTPS 待受(自己署名証明書を `<data-dir>/tls` に自動生成。自前の証明書も可) |
 | `PALSERVER_WEB_ORIGINS` | 空 | クロスオリジン接続を許可するオリジン(カンマ区切り)。独立デプロイの公開 web サイト用 |
 | `PALSERVER_AUTO_UPDATE` | 未設定 | `=0` で GUI 自己アップデートを完全無効化(チェックもしない) |
-| `PALSERVER_TELEMETRY` | 未設定 | `=0` で匿名利用統計を強制無効化 |
-| `PALSERVER_STATS_URL` | 公式エンドポイント | 自前の統計バックエンドに変更 |
+| `PALSERVER_STATS_URL` | 公式エンドポイント | 自前のバックエンド(ライセンス認証・公開マップ)に変更 |
 | `PALSERVER_GITHUB_REPO` | `io-software-ai/palserver-gui` | 自己アップデートが参照するリポジトリ |
 | `PALSERVER_IMAGE_VANILLA` | `palserver/vanilla:latest` | docker バックエンドが使うイメージ |
 
@@ -221,11 +220,9 @@ docker compose up -d          # docker-compose.yml 参照
 安全設計:チェックサムファイルがなければ更新を拒否。ポータブル実行ファイル以外(開発モードなど)では自己アップデートを拒否。サーバーのインストール進行中も拒否
 (ダウンローダーは agent の子プロセスのため、再起動すると中断されます)。差し替え失敗時は旧実行ファイルを復元します。
 
-### プライバシーと匿名統計
+### プライバシー
 
-GUI は**匿名**の利用カウント(インストール数、サーバー作成/起動数、ユニークプレイヤー数)を送信し、利用規模の把握に使います。
-個人情報・IP・サーバー名・セーブ内容は含まれません。プレイヤー識別子は一方向ハッシュのみ送信。
-設定で無効化できるほか、`PALSERVER_TELEMETRY=0` で強制無効化も可能。詳細:**[PRIVACY.md](PRIVACY.md)**。
+GUI は利用統計を一切収集しません(匿名利用統計は 2026-12 に削除されました)。詳細:**[PRIVACY.md](PRIVACY.md)**。
 
 ---
 
@@ -240,7 +237,7 @@ GUI は**匿名**の利用カウント(インストール数、サーバー作�
 | `packages/agent` | Fastify デーモン:REST + WebSocket API、プロセス管理、RCON、バックアップ、MOD インストール、自己アップデート |
 | `packages/web` | React 18 + Vite + Tailwind 4 の Web UI |
 | `packages/shared` | 共有の zod スキーマと API 型(ワールド設定、インスタンス契約) |
-| `packages/stats` | Cloudflare Worker + D1、匿名統計コレクタ |
+| `packages/stats` | クラウドバックエンド:スポンサーライセンス、公開マップ |
 | `images/vanilla` | docker バックエンド用の Linux PalServer イメージ(DepotDownloader 同梱) |
 | `images/dev-stub` | Apple Silicon 開発用の偽 PalServer |
 | `deperated/` | v1 の Electron 版。UX/i18n の参考としてのみ保持、workspace 外 |
