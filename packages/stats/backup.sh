@@ -36,5 +36,5 @@ gunzip "$out.gz"
 node -e 'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(process.argv[1],{readOnly:true});
 const n=(t)=>d.prepare("SELECT COUNT(*) n FROM "+t).get().n;
 console.log("integrity",d.prepare("PRAGMA integrity_check").get().integrity_check,
-  "| licenses",n("licenses"),"installs",n("installs"),"players",n("players"),"map_shares",n("map_shares"))' "$out" 2>/dev/null
+  "| licenses",n("licenses"),"map_shares",n("map_shares"))' "$out" 2>/dev/null
 echo "已備份到 packages/stats/$out"

@@ -318,7 +318,7 @@ function genSecret(): string {
   return crypto.randomBytes(32).toString("base64url");
 }
 
-// ── 雲端推送(照 telemetry.ts / license.ts 的多端點 fallback、8 秒 timeout、失敗靜默慣例)──
+// ── 雲端推送(照 license.ts 的多端點 fallback、8 秒 timeout、失敗靜默慣例)──
 
 async function publishToWorker(shareId: string, secret: string, snapshot: PublicMapSnapshot): Promise<boolean> {
   for (const base of STATS_URLS) {

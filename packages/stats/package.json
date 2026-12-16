@@ -2,7 +2,7 @@
   "name": "@palserver/stats",
   "version": "2.0.0-alpha.0",
   "private": true,
-  "description": "Anonymous usage stats collector (Node + SQLite on Zeabur) for palserver GUI.",
+  "description": "Cloud backend (sponsor licenses, public map snapshots) for palserver GUI.",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -20,6 +20,6 @@
     "@cloudflare/workers-types": "^4.20260620.0",
     "@types/node": "^24.0.0",
     "typescript": "^5.7.2",
-    "wrangler": "^4.24.0"
+    "wrangler": "^4.173.1"
   }
 }

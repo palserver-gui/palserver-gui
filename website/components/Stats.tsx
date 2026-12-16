@@ -3,13 +3,12 @@
 import { useEffect, useRef } from 'react';
 import type { Dictionary } from '@/i18n/dictionaries';
 
-const STATS_URL = 'https://stats.iosoftware.ai/api/stats';
-/** 第 3 個數字接 worker 的 serverStarts:SSR 先給近期快照(SEO / 無 JS 也有數字),
- *  client 端再抓即時值更新。其餘為固定文案數字。 */
-const VALUES: ({ n: number; live?: string } | 'free')[] = [
+/** 固定文案數字。第 3 個是「啟動伺服器」次數的最後一次統計(2026-12-15);
+ *  匿名使用統計已停止收集,這裡不再向後端抓即時值。 */
+const VALUES: ({ n: number } | 'free')[] = [
   { n: 0 },
   { n: 13 },
-  { n: 86157, live: 'serverStarts' },
+  { n: 238715 },
   'free',
 ];
 
@@ -60,20 +59,7 @@ export default function Stats({ d }: { d: Dictionary['stats'] }) {
       root.querySelectorAll<HTMLElement>('b[data-target]').forEach((el) => io!.observe(el));
     };
 
-    // 先抓即時 serverStarts 更新 data-target,再啟動 count-up(這樣會 count 到即時值)。
-    fetch(STATS_URL)
-      .then((r) => r.json())
-      .then((s: Record<string, unknown>) => {
-        root.querySelectorAll<HTMLElement>('b[data-live]').forEach((el) => {
-          const v = s?.[el.dataset.live!];
-          if (typeof v === 'number' && v > 0) {
-            el.dataset.target = String(v);
-            el.textContent = fmt(v);
-          }
-        });
-      })
-      .catch(() => {})
-      .finally(setupCountUp);
+    setupCountUp();
 
     return () => io?.disconnect();
   }, []);
@@ -87,9 +73,7 @@ export default function Stats({ d }: { d: Dictionary['stats'] }) {
               {v === 'free' ? (
                 <b>{d.free}</b>
               ) : (
-                <b data-target={v.n} {...(v.live ? { 'data-live': v.live } : {})}>
-                  {fmt(v.n)}
-                </b>
+                <b data-target={v.n}>{fmt(v.n)}</b>
               )}
               <span>{d.labels[i]}</span>
             </div>

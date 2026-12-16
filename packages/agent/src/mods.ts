@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import extractZip from "extract-zip";
 import type { ModComponent, ModsStatus } from "@palserver/shared";
 import type { DriverContext } from "./driver.js";
 import type { InstanceRecord } from "./store.js";
@@ -9,6 +8,7 @@ import { serverPlatform } from "./platform.js";
 import { serverRoot } from "./native.js";
 import * as dockerOps from "./docker.js";
 import { execInPod, readFileInPod, writeFileBytesInPod, makeDirInPod, deletePathInPod, resolvePodPath } from "./k8s-files.js";
+import { safeExtractZip } from "./zip-extract.js";
 
 /**
  * Mod management for native instances (the v1 headline feature, rebuilt):
@@ -133,8 +133,7 @@ function writeMarker(root: string, component: ModComponent, version: string, fil
 
 async function extractZipTracked(zipPath: string, dir: string): Promise<string[]> {
   const top = new Set<string>();
-  await extractZip(zipPath, {
-    dir,
+  await safeExtractZip(zipPath, dir, {
     onEntry: (entry) => {
       const seg = entry.fileName.replace(/^\.\//, "").split(/[\\/]/)[0];
       if (seg) top.add(seg);

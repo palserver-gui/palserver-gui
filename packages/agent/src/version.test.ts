@@ -40,7 +40,8 @@ const rec: InstanceRecord = {
 
 const STEAM_BUILD = "123";
 const STEAM_MANIFEST = "456";
-const STEAM_UPDATED_AT = "2025-06-15T15:06:40Z";
+/** toISOString() form: the agent normalizes Steam's epoch seconds to this. */
+const STEAM_UPDATED_AT = "2025-06-15T15:06:40.000Z";
 
 function tempContext(): DriverContext {
   return { instanceDir: fs.mkdtempSync(path.join(os.tmpdir(), "palserver-version-")) };

@@ -22,7 +22,8 @@ website/
 │  ├─ index.html     「/」語言偵測導向頁(靜態主機用)
 │  └─ assets/        截圖與 io software logo
 ├─ next.config.mjs   output: 'export' + trailingSlash(產出 /zh/index.html)
-└─ zbpack.json       Zeabur 雲端(zbpack)用:npm run build → out/(正式站改用 railpack,見「部署」)
+├─ wrangler.jsonc    Cloudflare 部署設定(正式站,見「部署」)
+└─ zbpack.json       Zeabur 雲端(zbpack)時期的設定,已不使用
 ```
 
 ## 加/改語言與文案
@@ -46,16 +47,16 @@ npm run build      # 產出 out/(純靜態,無需 Node 伺服器)
 npm run preview    # 用靜態伺服器預覽 out/
 ```
 
-## 部署(Mac 上的自架 Zeabur)
+## 部署(Cloudflare Workers 靜態資源)
 
-正式站 `palserver-gui.iosoftware.ai` 跑在 Mac mini 上的自架 Zeabur 開源版(管理介面只有 Tailscale 裝置開得到),
-是專案(namespace)`palserver-stats` 裡的 `website` 服務,跟統計後端 `packages/stats` 同一個專案:
+正式站 `palserver-gui.iosoftware.ai` 是 Cloudflare Worker `palserver-gui` 的自訂網域,只有靜態檔案(新版 Cloudflare Pages):
 
-1. Build 用 **railpack**,contextDir `website`,跟 `production` 分支。Build 的環境變數
-   `RAILPACK_SPA_OUTPUT_DIR=out` 讓它把 `out/` 當**靜態站** serve(`zbpack.json` 是 Zeabur 雲端的設定,這裡用不到)。
-2. 網域 `palserver-gui.iosoftware.ai`(SEO canonical 已指向此網域):Cloudflare DNS 是指向 Cloudflare Tunnel
-   的 CNAME(Proxied),源站沒有公開 IP。
-3. 沒有資料(內容都在 git);壞了就回滾(Zeabur 介面 → 服務 → 重新啟動與回滾)或 revert。
+1. 設定在 `wrangler.jsonc`:上傳 `out/`,找不到的路徑回 `404.html`,自動處理結尾斜線(`/zh` → `/zh/`)。
+2. 網域的 SEO canonical 已指向 `palserver-gui.iosoftware.ai`;另有 `palserver-gui.3526ming.workers.dev`。
+3. 沒有資料(內容都在 git);壞了就回滾(Cloudflare 後台 → Workers & Pages → palserver-gui → Deployments)或 revert。
+4. 手動部署:`npm run build && npx wrangler@4 deploy`(先 `npx wrangler@4 login`)。
+
+2026-11 到 2026-12 曾跑在 Mac 上自架的 Zeabur(railpack),已移除。
 
 ## SEO 清單(已內建)
 
@@ -73,5 +74,5 @@ npm run preview    # 用靜態伺服器預覽 out/
 - 版面/結構:改 `components/` 下對應元件(文字一律走 props,不要寫死)。
 - 截圖:放 `public/assets/`,在元件裡以 `/assets/xxx.jpg` 引用(記得填實際寬高)。
 
-改完 push(或合併 PR)到 `main`:GitHub Actions 的 `CI` 全部通過後,`promote` job 把 `production` 分支
-快轉到該 commit,Mac 上的 Builder 約 1 分鐘內自動重新建置、Keel 換上新版。CI 沒過就不會上線。
+改完 push(或合併 PR)到 `main`:GitHub Actions 的 `CI` 全部通過後,`deploy` job 重新 build 並部署到 Cloudflare
+(需要 repo secret `CLOUDFLARE_API_TOKEN`)。CI 沒過就不會上線。

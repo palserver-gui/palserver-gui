@@ -108,8 +108,6 @@ spec:
               value: "1"
             - name: PALSERVER_REQUIRE_TOKEN
               value: "0"
-            - name: PALSERVER_TELEMETRY
-              value: "0"
             - name: PALSERVER_AUTO_UPDATE
               value: "0"
             # 持久化 store（instances.json、token、報告等）到獨立 PVC，

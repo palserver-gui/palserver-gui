@@ -1,7 +1,7 @@
 /**
  * node:sqlite 上的極簡 D1 相容層。
  *
- * 這個服務原本是 Cloudflare Worker + D1,搬到 Zeabur 後改跑 Node + 本機 SQLite 檔;
+ * 正式環境是 Cloudflare Worker + D1(見 worker.ts);本機 Node 版(server.ts)用這層跑本機 SQLite 檔,
  * 沿用 D1 的 prepare().bind().first/all/run 與 batch 介面,index.ts 的處理邏輯不用動。
  * SQL 本來就是 SQLite 方言(D1 = SQLite):?1 編號參數、ON CONFLICT ... RETURNING、
  * 部分唯一索引都原樣可用。node:sqlite 是同步 API,單一程序內每條語句天然不互相穿插。

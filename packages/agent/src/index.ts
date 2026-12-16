@@ -35,7 +35,6 @@ import { k8sDriver, rolloutRestart } from "./k8s.js";
 import { registerRoutes } from "./routes.js";
 import { startAutoScanLoop } from "./save-tools.js";
 import { activeWorldGuidAsync } from "./saves.js";
-import { announceBoot, trackPlayers } from "./telemetry.js";
 import { cleanupOldBinaries, startUpdateChecker, type UpdateOps } from "./self-update.js";
 import { refreshLicense } from "./license.js";
 import { startTray } from "./tray.js";
@@ -136,8 +135,9 @@ if (webDist) {
     root: webDist,
     // index.html 不可快取,agent 更新後玩家瀏覽器才會立刻拿到新前端;
     // vite 產出的 JS/CSS 檔名帶雜湊,可交給瀏覽器長快取(靠 etag 重新驗證)。
-    setHeaders: (res, filePath) => {
-      if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache");
+    // @fastify/static 10 起 setHeaders 收到的是 FastifyReply(不是原生 res)。
+    setHeaders: (reply, filePath) => {
+      if (filePath.endsWith(".html")) reply.header("Cache-Control", "no-cache");
     },
   });
   // SPA fallback:前端有自己的路由(例如 /map 全螢幕地圖),直接打這種網址時
@@ -181,11 +181,6 @@ setInterval(() => void fetchLatest(true).catch(() => {}), 6 * 60 * 60_000).unref
 
 const presence = new PresenceTracker(store);
 presence.start();
-
-// 匿名使用統計(可關閉,見 PRIVACY.md):登記這次啟動,並把既有名冊上的玩家
-// 補進全球玩家統計(只送單向雜湊;telemetry 模組自己會去重)。
-announceBoot();
-trackPlayers(store.list().flatMap((rec) => presence.knownPlayers(rec.id).map((p) => p.userId)));
 
 const scheduler = new BackupScheduler(store, (rec) =>
   rec.backend === "native" ? nativeDriver : rec.backend === "k8s" ? k8sDriver : dockerDriver,
