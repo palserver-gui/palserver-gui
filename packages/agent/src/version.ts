@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import https from "node:https";
 import path from "node:path";
 import type { VersionStatus } from "@palserver/shared";
 import { DATA_DIR } from "./env.js";
@@ -7,17 +8,20 @@ import type { InstanceRecord } from "./store.js";
 import { serverRoot } from "./native.js";
 import { rest } from "./restapi.js";
 import { rconExec } from "./rcon.js";
-import { imageVersionDigests as dockerImageVersionDigests } from "./docker.js";
-import { imageVersionDigests as k8sImageVersionDigests } from "./k8s.js";
+import * as dockerOps from "./docker.js";
+import { execInPod, POD_ROOT } from "./k8s-files.js";
 
 /**
- * Version reporting for native instances.
+ * Version reporting.
  *
  * "Installed" comes from the manifest ids DepotDownloader leaves behind in
- * `.DepotDownloader/<depotId>_<manifestId>.manifest` — readable whether or
- * not the server is running. "Latest" comes from the public branch on Steam
- * (via api.steamcmd.net, which needs no key). Comparing manifest ids per
- * depot is exact: a mismatch means the depot's content changed.
+ * `.DepotDownloader/<depotId>_<manifestId>.manifest` — readable whether or not
+ * the server is running, and present for every backend because the container
+ * images fetch the game with DepotDownloader too. "Latest" comes from the
+ * public branch on Steam (via api.steamcmd.net, which needs no key). Comparing
+ * manifest ids per depot is exact: a mismatch means the depot's content
+ * changed. The runtime image is not consulted: it carries Wine and launch
+ * scripts, not the game, so its digest says nothing about the game version.
  *
  * The friendly game version ("v0.7.2") only exists in the server's own REST
  * /info, so it is cached per instance whenever the server is reachable.
@@ -25,6 +29,7 @@ import { imageVersionDigests as k8sImageVersionDigests } from "./k8s.js";
 
 const APP_ID = "2394010";
 const STEAM_INFO_URL = `https://api.steamcmd.net/v1/info/${APP_ID}`;
+const STEAM_TIMEOUT_MS = 8_000; // https://api.steamcmd.net/v1/info/2394010
 const LATEST_TTL_MS = 30 * 60_000;
 const LATEST_CACHE = path.join(DATA_DIR, `steam-app-${APP_ID}.json`);
 
@@ -49,6 +54,71 @@ function readLatestCache(): LatestInfo | null {
   }
 }
 
+/** Node's dual-stack connect gives up on an IPv6 route long before TCP would,
+ * and a pod network without an IPv6 route fails the whole request that way.
+ * Those failures are worth one retry over IPv4; an HTTP or JSON error is not. */
+const ADDRESS_FAMILY_FAILURE_CODES = new Set([
+  "ETIMEDOUT",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EADDRNOTAVAIL",
+  "EAI_AGAIN",
+]);
+
+export function isAddressFamilyFailure(err: unknown): boolean {
+  const walk = (value: unknown, depth: number): boolean => {
+    if (depth > 4 || typeof value !== "object" || value === null) return false;
+    const error = value as { code?: unknown; name?: unknown; cause?: unknown; errors?: unknown };
+    if (typeof error.code === "string" && ADDRESS_FAMILY_FAILURE_CODES.has(error.code)) return true;
+    if (error.name === "TimeoutError" || error.name === "AbortError") return true;
+    return (
+      walk(error.cause, depth + 1) ||
+      (Array.isArray(error.errors) && error.errors.some((entry) => walk(entry, depth + 1)))
+    );
+  };
+  return walk(err, 0);
+}
+
+function getJsonOverIpv4(url: string): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      url,
+      { family: 4, signal: AbortSignal.timeout(STEAM_TIMEOUT_MS) },
+      (res) => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new Error(`HTTP ${res.statusCode}`));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("error", reject);
+        res.on("end", () => {
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      },
+    );
+    req.on("error", reject);
+  });
+}
+
+async function fetchSteamInfo(): Promise<unknown> {
+  try {
+    const res = await fetch(STEAM_INFO_URL, { signal: AbortSignal.timeout(STEAM_TIMEOUT_MS) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    if (!isAddressFamilyFailure(err)) throw err;
+    return getJsonOverIpv4(STEAM_INFO_URL);
+  }
+}
+
 /** Latest public-branch info, memoized for 30 min and cached on disk so an
  * offline agent still shows the last known state instead of nothing. */
 export async function fetchLatest(force = false): Promise<LatestInfo | null> {
@@ -58,9 +128,7 @@ export async function fetchLatest(force = false): Promise<LatestInfo | null> {
     return cached;
   }
   try {
-    const res = await fetch(STEAM_INFO_URL, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const body = (await res.json()) as {
+    const body = (await fetchSteamInfo()) as {
       data: Record<
         string,
         {
@@ -138,147 +206,40 @@ export function installedManifests(root: string): Record<string, string> {
 }
 
 const versionCacheFile = (ctx: DriverContext) => path.join(ctx.instanceDir, "version.json");
-const IMAGE_CACHE_TTL_MS = 6 * 60 * 60_000;
-const IMAGE_UNKNOWN_CACHE_TTL_MS = 60_000;
-const IMAGE_REFRESH_TIMEOUT_MS = 20_000;
-const imageRefreshQueues = new Map<string, Promise<void>>();
 
-interface ImageVersionSummary {
-  current: string | null;
-  latest: string | null;
-  updateAvailable: boolean | null;
-  checkedAt: string;
-  runtimeRunning: boolean | null;
+/** `ls -t` prints the newest mtime first, so the first file seen for a depot is
+ * the one DepotDownloader most recently wrote — the rule installedManifests
+ * applies on a native host. */
+export function parseContainerManifestListing(listing: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const line of listing.split("\n")) {
+    const match = /^(\d+)_(\d+)\.manifest$/.exec(line.trim());
+    if (match && !(match[1] in result)) result[match[1]] = match[2];
+  }
+  return result;
 }
 
-export interface ImageVersionRefreshOptions {
-  runtimeRunning?: boolean;
-  force?: boolean;
-  readDigests?: () => Promise<{ current: string | null; latest: string | null }>;
-  now?: () => Date;
-  timeoutMs?: number;
-}
+export type ManifestReader = (rec: InstanceRecord) => Promise<Record<string, string> | null>;
+
+/** depotId → manifest id inside the docker/k8s container; null when the
+ * container is not running or exec is unavailable. */
+const readContainerManifests: ManifestReader = async (rec) => {
+  const command = ["ls", "-1t", `${POD_ROOT}/.DepotDownloader`];
+  try {
+    const listing = rec.backend === "docker"
+      ? await dockerOps.execInContainer(rec, command)
+      : await execInPod(rec, command);
+    return parseContainerManifestListing(listing);
+  } catch {
+    return null;
+  }
+};
 
 function readVersionCache(ctx: DriverContext): Record<string, unknown> {
   try {
     return JSON.parse(fs.readFileSync(versionCacheFile(ctx), "utf8")) as Record<string, unknown>;
   } catch {
     return {};
-  }
-}
-
-function readImageVersionSummary(ctx: DriverContext): ImageVersionSummary | null {
-  const raw = readVersionCache(ctx);
-  if (
-    typeof raw.imageCurrent !== "string" && raw.imageCurrent !== null ||
-    typeof raw.imageLatest !== "string" && raw.imageLatest !== null ||
-    typeof raw.imageUpdateAvailable !== "boolean" && raw.imageUpdateAvailable !== null ||
-    typeof raw.imageCheckedAt !== "string"
-  ) return null;
-  return {
-    current: raw.imageCurrent as string | null,
-    latest: raw.imageLatest as string | null,
-    updateAvailable: raw.imageUpdateAvailable as boolean | null,
-    checkedAt: raw.imageCheckedAt as string,
-    runtimeRunning: typeof raw.imageRuntimeRunning === "boolean"
-      ? raw.imageRuntimeRunning
-      : null,
-  };
-}
-
-function writeImageVersionSummary(ctx: DriverContext, summary: ImageVersionSummary): void {
-  fs.mkdirSync(ctx.instanceDir, { recursive: true });
-  fs.writeFileSync(versionCacheFile(ctx), JSON.stringify({
-    ...readVersionCache(ctx),
-    imageCurrent: summary.current,
-    imageLatest: summary.latest,
-    imageUpdateAvailable: summary.updateAvailable,
-    imageCheckedAt: summary.checkedAt,
-    imageRuntimeRunning: summary.runtimeRunning,
-  }, null, 2));
-}
-
-export function compareImageDigests(current: string | null, latest: string | null): boolean | null {
-  if (!current || !latest) return null;
-  return current !== latest;
-}
-
-async function withImageRefreshTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error("image digest refresh timeout")), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-/** Refresh docker/k8s image state at a deliberately low cadence. Registry
- * failures are represented as unknown and never block the server loop. */
-async function refreshImageVersionSummaryUnlocked(
-  rec: InstanceRecord,
-  ctx: DriverContext,
-  options: ImageVersionRefreshOptions = {},
-): Promise<void> {
-  if (rec.backend === "native") return;
-  const existing = readImageVersionSummary(ctx);
-  const runtimeChanged =
-    options.runtimeRunning !== undefined &&
-    existing?.runtimeRunning !== options.runtimeRunning;
-  const cacheTtlMs = existing?.current && existing.latest
-    ? IMAGE_CACHE_TTL_MS
-    : IMAGE_UNKNOWN_CACHE_TTL_MS;
-  if (
-    !options.force &&
-    !runtimeChanged &&
-    existing &&
-    Date.now() - Date.parse(existing.checkedAt) < cacheTtlMs
-  ) return;
-  let digests: { current: string | null; latest: string | null };
-  try {
-    const readDigests = options.readDigests
-      ? options.readDigests()
-      : rec.backend === "docker"
-        ? dockerImageVersionDigests(rec)
-        : k8sImageVersionDigests(rec);
-    digests = await withImageRefreshTimeout(
-      readDigests,
-      Math.max(1, options.timeoutMs ?? IMAGE_REFRESH_TIMEOUT_MS),
-    );
-  } catch {
-    digests = { current: null, latest: null };
-  }
-  try {
-    writeImageVersionSummary(ctx, {
-      ...digests,
-      updateAvailable: compareImageDigests(digests.current, digests.latest),
-      checkedAt: (options.now?.() ?? new Date()).toISOString(),
-      runtimeRunning: options.runtimeRunning ?? existing?.runtimeRunning ?? null,
-    });
-  } catch {
-    // Version evidence is best-effort and must never undo a successful start.
-  }
-}
-
-export async function refreshImageVersionSummary(
-  rec: InstanceRecord,
-  ctx: DriverContext,
-  options: ImageVersionRefreshOptions = {},
-): Promise<void> {
-  const key = versionCacheFile(ctx);
-  const previous = imageRefreshQueues.get(key) ?? Promise.resolve();
-  const current = previous
-    .catch(() => {})
-    .then(() => refreshImageVersionSummaryUnlocked(rec, ctx, options));
-  imageRefreshQueues.set(key, current);
-  try {
-    await current;
-  } finally {
-    if (imageRefreshQueues.get(key) === current) imageRefreshQueues.delete(key);
   }
 }
 
@@ -290,6 +251,39 @@ function readGameVersion(ctx: DriverContext): string | null {
 function writeGameVersion(ctx: DriverContext, gameVersion: string): void {
   fs.mkdirSync(ctx.instanceDir, { recursive: true });
   fs.writeFileSync(versionCacheFile(ctx), JSON.stringify({ ...readVersionCache(ctx), gameVersion }, null, 2));
+}
+
+function readInstalledManifestCache(ctx: DriverContext): Record<string, string> | null {
+  const value = readVersionCache(ctx).installedManifests;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const result: Record<string, string> = {};
+  for (const [depotId, manifestId] of Object.entries(value)) {
+    if (typeof manifestId === "string") result[depotId] = manifestId;
+  }
+  return result;
+}
+
+function writeInstalledManifestCache(ctx: DriverContext, manifests: Record<string, string>): void {
+  fs.mkdirSync(ctx.instanceDir, { recursive: true });
+  fs.writeFileSync(
+    versionCacheFile(ctx),
+    JSON.stringify({ ...readVersionCache(ctx), installedManifests: manifests }, null, 2),
+  );
+}
+
+/** Re-read what the container has installed and cache it. The supervisor calls
+ * this once the runtime is up: DepotDownloader patched the game before the
+ * runtime reported ready, so the no-network update summary must not keep the
+ * pre-update manifests. Nothing to do natively, where the manifests are on
+ * the agent's own disk and read directly. */
+export async function refreshInstalledManifests(
+  rec: InstanceRecord,
+  ctx: DriverContext,
+  read: ManifestReader = readContainerManifests,
+): Promise<void> {
+  if (rec.backend === "native") return;
+  const manifests = await read(rec);
+  if (manifests) writeInstalledManifestCache(ctx, manifests);
 }
 
 /** Compare content depots only; SDK depots move on their own schedule. */
@@ -323,22 +317,20 @@ async function liveGameVersion(rec: InstanceRecord): Promise<string | null> {
   return output?.match(/\[(v[\d.]+)\]/)?.[1] ?? null;
 }
 
-/** Cheap, no network: used when listing instances. */
+/** Cheap, no network: used when listing instances. Every backend answers from
+ * the same source — the installed manifests (the last container read, for
+ * docker/k8s) against the latest public-branch manifests. */
 export function cachedVersionSummary(
   rec: InstanceRecord,
   ctx: DriverContext,
 ): { gameVersion: string | null; updateAvailable: boolean | null } {
-  // native (Windows or Linux): DepotDownloader manifest comparison works on
-  // any OS — the manifest files live under serverRoot/.DepotDownloader.
-  // docker/k8s: version comes from REST API only (manifest is inside container).
-  if (rec.backend !== "native") {
-    return { gameVersion: readGameVersion(ctx), updateAvailable: readImageVersionSummary(ctx)?.updateAvailable ?? null };
-  }
   const latest = latestMemo ?? readLatestCache();
-  const installed = installedManifests(serverRoot(rec, ctx));
+  const installed = rec.backend === "native"
+    ? installedManifests(serverRoot(rec, ctx))
+    : readInstalledManifestCache(ctx);
   return {
     gameVersion: readGameVersion(ctx),
-    updateAvailable: latest ? compare(installed, latest.manifests).updateAvailable : null,
+    updateAvailable: installed && latest ? compare(installed, latest.manifests).updateAvailable : null,
   };
 }
 
@@ -346,6 +338,7 @@ export async function getVersionStatus(
   rec: InstanceRecord,
   ctx: DriverContext,
   autoUpdate: boolean,
+  read: ManifestReader = readContainerManifests,
 ): Promise<VersionStatus> {
   // Refresh the friendly version whenever the server is up; otherwise reuse
   // whatever we last saw.
@@ -356,38 +349,28 @@ export async function getVersionStatus(
     writeGameVersion(ctx, gameVersion);
   }
 
-  if (rec.backend !== "native") {
-    // docker/k8s: compare the runtime image digest with the registry digest;
-    // REST version strings and Steam build IDs are intentionally not mixed.
-    await refreshImageVersionSummary(rec, ctx);
-    const imageSummary = readImageVersionSummary(ctx);
-    const latest = await fetchLatest();
-    return {
-      supported: true,
-      reason: live ? undefined : "伺服器未運行中，無法取得版本",
-      gameVersion,
-      installedBuild: imageSummary?.current ?? null,
-      latestBuild: imageSummary?.latest ?? null,
-      latestUpdatedAt: latest?.updatedAt ?? null,
-      updateAvailable: imageSummary?.updateAvailable ?? null,
-      checkedAt: imageSummary?.checkedAt ?? null,
-      autoUpdate,
-    };
-  }
-
-  // native (Windows or Linux): exact manifest comparison via DepotDownloader.
   const latest = await fetchLatest();
-  const installed = installedManifests(serverRoot(rec, ctx));
-  const { updateAvailable, installedBuild } = latest
+  let installed: Record<string, string> | null;
+  if (rec.backend === "native") {
+    installed = installedManifests(serverRoot(rec, ctx));
+  } else {
+    // A stopped container cannot be read; what it has on disk did not change
+    // since the last read, so the cache stands in.
+    const fresh = await read(rec);
+    installed = fresh ?? readInstalledManifestCache(ctx);
+    if (fresh) writeInstalledManifestCache(ctx, fresh);
+  }
+  const { updateAvailable, installedBuild } = latest && installed
     ? compare(installed, latest.manifests)
-    : { updateAvailable: null, installedBuild: installedManifests(serverRoot(rec, ctx))["2394011"] ?? null };
+    : { updateAvailable: null, installedBuild: installed?.["2394011"] ?? null };
 
   return {
     supported: true,
-    reason:
-      installedBuild === null
+    reason: rec.backend === "native"
+      ? installedBuild === null
         ? "找不到安裝資訊(收編的伺服器可能由 Steam 管理),無法比對版本"
-        : undefined,
+        : undefined
+      : live ? undefined : "伺服器未運行中，無法取得版本",
     gameVersion,
     installedBuild,
     latestBuild: latest?.manifests["2394011"] ?? latest?.buildId ?? null,

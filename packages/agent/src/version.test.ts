@@ -6,7 +6,19 @@ import test from "node:test";
 import { WorldSettingsSchema } from "@palserver/shared";
 import type { DriverContext } from "./driver.js";
 import type { InstanceRecord } from "./store.js";
-import { getVersionStatus, installedManifests, refreshImageVersionSummary } from "./version.js";
+
+// Steam's answer is cached under DATA_DIR. Point that at a fresh directory
+// before the module loads so an earlier run's cache never stands in for the
+// mocked fetch below.
+process.env.PALSERVER_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "palserver-version-data-"));
+const {
+  cachedVersionSummary,
+  getVersionStatus,
+  installedManifests,
+  isAddressFamilyFailure,
+  parseContainerManifestListing,
+  refreshInstalledManifests,
+} = await import("./version.js");
 
 const rec: InstanceRecord = {
   id: "wine-test",
@@ -26,242 +38,114 @@ const rec: InstanceRecord = {
   createdAt: "2026-07-29T00:00:00.000Z",
 };
 
+const STEAM_BUILD = "123";
+const STEAM_MANIFEST = "456";
+const STEAM_UPDATED_AT = "2025-06-15T15:06:40Z";
+
 function tempContext(): DriverContext {
   return { instanceDir: fs.mkdtempSync(path.join(os.tmpdir(), "palserver-version-")) };
 }
 
-function writeImageCache(
-  ctx: DriverContext,
-  values: {
-    current: string | null;
-    latest: string | null;
-    updateAvailable: boolean | null;
-    checkedAt: string;
-    runtimeRunning?: boolean;
-  },
-): void {
-  fs.writeFileSync(path.join(ctx.instanceDir, "version.json"), JSON.stringify({
-    imageCurrent: values.current,
-    imageLatest: values.latest,
-    imageUpdateAvailable: values.updateAvailable,
-    imageCheckedAt: values.checkedAt,
-    ...(values.runtimeRunning === undefined
-      ? {}
-      : { imageRuntimeRunning: values.runtimeRunning }),
-  }));
+function tempDir(t: test.TestContext): DriverContext {
+  const ctx = tempContext();
+  t.after(() => fs.rmSync(ctx.instanceDir, { recursive: true, force: true }));
+  return ctx;
 }
 
-test("runtime transition bypasses a fresh stopped image cache", async (t) => {
-  const ctx = tempContext();
-  t.after(() => fs.rmSync(ctx.instanceDir, { recursive: true, force: true }));
-  writeImageCache(ctx, {
-    current: null,
-    latest: "sha256:latest",
-    updateAvailable: null,
-    checkedAt: new Date().toISOString(),
-    runtimeRunning: false,
-  });
-  let reads = 0;
-
-  await refreshImageVersionSummary(rec, ctx, {
-    runtimeRunning: true,
-    readDigests: async () => {
-      reads += 1;
-      return { current: "sha256:current", latest: "sha256:latest" };
+function mockSteam(t: test.TestContext): void {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    data: {
+      "2394010": {
+        depots: {
+          branches: { public: { buildid: STEAM_BUILD, timeupdated: String(Date.parse(STEAM_UPDATED_AT) / 1000) } },
+          "2394011": { manifests: { public: { gid: STEAM_MANIFEST } } },
+        },
+      },
     },
+  }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = original;
   });
+}
 
-  const cache = JSON.parse(fs.readFileSync(path.join(ctx.instanceDir, "version.json"), "utf8"));
-  assert.equal(reads, 1);
-  assert.equal(cache.imageCurrent, "sha256:current");
-  assert.equal(cache.imageUpdateAvailable, true);
-  assert.equal(cache.imageRuntimeRunning, true);
+test("container manifest listing keeps the newest file per depot", () => {
+  // `ls -t` order, newest first; depot 2394011 has been patched twice.
+  const listing = [
+    "2394011_456.manifest",
+    "1004_5612541580377302256.manifest",
+    "2394011_111.manifest",
+    "2394011_111.manifest.sha",
+    "",
+  ].join("\n");
+  assert.deepEqual(parseContainerManifestListing(listing), {
+    "2394011": "456",
+    "1004": "5612541580377302256",
+  });
+  assert.deepEqual(parseContainerManifestListing(""), {});
 });
 
-test("fresh image cache is reused while runtime state is unchanged", async (t) => {
-  const ctx = tempContext();
-  t.after(() => fs.rmSync(ctx.instanceDir, { recursive: true, force: true }));
-  writeImageCache(ctx, {
-    current: "sha256:same",
-    latest: "sha256:same",
-    updateAvailable: false,
-    checkedAt: new Date().toISOString(),
-    runtimeRunning: true,
-  });
-  let reads = 0;
+test("non-native version status compares the container's manifests with Steam", async (t) => {
+  mockSteam(t);
+  const ctx = tempDir(t);
 
-  await refreshImageVersionSummary(rec, ctx, {
-    runtimeRunning: true,
-    readDigests: async () => {
-      reads += 1;
-      return { current: "sha256:new", latest: "sha256:new" };
-    },
-  });
-
-  assert.equal(reads, 0);
-});
-
-test("legacy image cache without runtime state is refreshed on the next observation", async (t) => {
-  const ctx = tempContext();
-  t.after(() => fs.rmSync(ctx.instanceDir, { recursive: true, force: true }));
-  writeImageCache(ctx, {
-    current: null,
-    latest: "sha256:latest",
-    updateAvailable: null,
-    checkedAt: new Date().toISOString(),
-  });
-  let reads = 0;
-
-  await refreshImageVersionSummary(rec, ctx, {
-    runtimeRunning: false,
-    readDigests: async () => {
-      reads += 1;
-      return { current: null, latest: "sha256:latest" };
-    },
-  });
-
-  assert.equal(reads, 1);
-});
-
-test("successful restart can force an image digest refresh", async (t) => {
-  const ctx = tempContext();
-  t.after(() => fs.rmSync(ctx.instanceDir, { recursive: true, force: true }));
-  writeImageCache(ctx, {
-    current: "sha256:old",
-    latest: "sha256:new",
-    updateAvailable: true,
-    checkedAt: new Date().toISOString(),
-    runtimeRunning: true,
-  });
-  let reads = 0;
-
-  await refreshImageVersionSummary(rec, ctx, {
-    runtimeRunning: true,
-    force: true,
-    readDigests: async () => {
-      reads += 1;
-      return { current: "sha256:new", latest: "sha256:new" };
-    },
-  });
-
-  const cache = JSON.parse(fs.readFileSync(path.join(ctx.instanceDir, "version.json"), "utf8"));
-  assert.equal(reads, 1);
-  assert.equal(cache.imageUpdateAvailable, false);
-});
-
-test("serializes concurrent refreshes so an older failure cannot overwrite newer success", async (t) => {
-  const ctx = tempContext();
-  t.after(() => fs.rmSync(ctx.instanceDir, { recursive: true, force: true }));
-  let releaseSlow!: () => void;
-  const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve; });
-  const slowFailure = refreshImageVersionSummary(rec, ctx, {
-    runtimeRunning: true,
-    force: true,
-    timeoutMs: 1_000,
-    readDigests: async () => {
-      await slowGate;
-      throw new Error("stale registry failure");
-    },
-  });
-  const newerSuccess = refreshImageVersionSummary(rec, ctx, {
-    runtimeRunning: true,
-    force: true,
-    timeoutMs: 1_000,
-    readDigests: async () => ({
-      current: "sha256:new",
-      latest: "sha256:new",
-    }),
-  });
-
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  releaseSlow();
-  await Promise.all([slowFailure, newerSuccess]);
-
-  const cache = JSON.parse(fs.readFileSync(path.join(ctx.instanceDir, "version.json"), "utf8"));
-  assert.equal(cache.imageCurrent, "sha256:new");
-  assert.equal(cache.imageUpdateAvailable, false);
-});
-
-test("bounds a pending digest reader and does not reject on cache write failure", async (t) => {
-  const ctx = tempContext();
-  t.after(() => fs.rmSync(ctx.instanceDir, { recursive: true, force: true }));
-  const startedAt = Date.now();
-  await refreshImageVersionSummary(rec, ctx, {
-    runtimeRunning: true,
-    force: true,
-    timeoutMs: 15,
-    readDigests: async () => {
-      await new Promise((resolve) => setTimeout(resolve, 80));
-      return { current: "sha256:late", latest: "sha256:late" };
-    },
-  });
-  assert.ok(Date.now() - startedAt < 50);
-
-  const blocker = path.join(ctx.instanceDir, "not-a-directory");
-  fs.writeFileSync(blocker, "block");
-  await assert.doesNotReject(
-    refreshImageVersionSummary(rec, { instanceDir: path.join(blocker, "child") }, {
-      runtimeRunning: true,
-      force: true,
-      readDigests: async () => ({ current: null, latest: null }),
-    }),
+  const current = await getVersionStatus(rec, ctx, false, async () => ({ "2394011": STEAM_MANIFEST }));
+  assert.equal(current.updateAvailable, false);
+  assert.equal(current.installedBuild, STEAM_MANIFEST);
+  assert.equal(current.latestBuild, STEAM_MANIFEST);
+  assert.equal(current.latestUpdatedAt, STEAM_UPDATED_AT);
+  const cache = JSON.parse(
+    fs.readFileSync(path.join(process.env.PALSERVER_DATA_DIR!, "steam-app-2394010.json"), "utf8"),
   );
+  assert.equal(current.checkedAt, cache.fetchedAt);
+  assert.equal(current.autoUpdate, false);
+
+  const outdated = await getVersionStatus(rec, ctx, true, async () => ({ "2394011": "111" }));
+  assert.equal(outdated.updateAvailable, true);
+  assert.equal(outdated.autoUpdate, true);
 });
 
-test("non-native version status reports the image check time", async (t) => {
-  const ctx = tempContext();
-  t.after(() => fs.rmSync(ctx.instanceDir, { recursive: true, force: true }));
-  const imageCheckedAt = new Date(Date.now() - 60_000).toISOString();
-  writeImageCache(ctx, {
-    current: "sha256:same",
-    latest: "sha256:same",
-    updateAvailable: false,
-    checkedAt: imageCheckedAt,
-    runtimeRunning: false,
+test("a stopped container falls back to the last manifests read", async (t) => {
+  mockSteam(t);
+  const ctx = tempDir(t);
+  await refreshInstalledManifests(rec, ctx, async () => ({ "2394011": "111" }));
+
+  // The container cannot be read while it is down; its manifests did not change.
+  const stopped = await getVersionStatus(rec, ctx, false, async () => null);
+  assert.equal(stopped.updateAvailable, true);
+  assert.equal(stopped.installedBuild, "111");
+  assert.deepEqual(cachedVersionSummary(rec, ctx), { gameVersion: null, updateAvailable: true });
+
+  await refreshInstalledManifests(rec, ctx, async () => ({ "2394011": STEAM_MANIFEST }));
+  assert.equal(cachedVersionSummary(rec, ctx).updateAvailable, false);
+});
+
+test("non-native version status is unknown without any manifests", async (t) => {
+  mockSteam(t);
+  const ctx = tempDir(t);
+  const status = await getVersionStatus(rec, ctx, false, async () => null);
+  assert.equal(status.updateAvailable, null);
+  assert.equal(status.installedBuild, null);
+  assert.equal(cachedVersionSummary(rec, ctx).updateAvailable, null);
+});
+
+test("refreshInstalledManifests leaves a native instance alone", async (t) => {
+  const ctx = tempDir(t);
+  await refreshInstalledManifests({ ...rec, backend: "native" } as InstanceRecord, ctx, async () => {
+    throw new Error("native manifests are read from the agent's own disk");
   });
-
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () => new Response(JSON.stringify({
-    data: {
-      "2394010": {
-        depots: {
-          branches: { public: { buildid: "123", timeupdated: "1750000000" } },
-          "2394011": { manifests: { public: { gid: "456" } } },
-        },
-      },
-    },
-  }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
-  try {
-    const status = await getVersionStatus(rec, ctx, false);
-    assert.equal(status.checkedAt, imageCheckedAt);
-    assert.equal(status.autoUpdate, false);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  assert.equal(cachedVersionSummary(rec, ctx).updateAvailable, null);
 });
 
-test("version status echoes the restart-policy autoUpdate flag", async (t) => {
-  const ctx = tempContext();
-  t.after(() => fs.rmSync(ctx.instanceDir, { recursive: true, force: true }));
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () => new Response(JSON.stringify({
-    data: {
-      "2394010": {
-        depots: {
-          branches: { public: { buildid: "123", timeupdated: "1750000000" } },
-          "2394011": { manifests: { public: { gid: "456" } } },
-        },
-      },
-    },
-  }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
-  try {
-    const enabled = await getVersionStatus(rec, ctx, true);
-    assert.equal(enabled.autoUpdate, true);
-    const disabled = await getVersionStatus(rec, ctx, false);
-    assert.equal(disabled.autoUpdate, false);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+test("address-family failures are retried over IPv4, other errors are not", () => {
+  const timeout = Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" });
+  assert.equal(isAddressFamilyFailure(Object.assign(new TypeError("fetch failed"), { cause: timeout })), true);
+  assert.equal(
+    isAddressFamilyFailure(new DOMException("The operation was aborted due to timeout", "TimeoutError")),
+    true,
+  );
+  assert.equal(isAddressFamilyFailure(new Error("HTTP 503")), false);
+  assert.equal(isAddressFamilyFailure(new SyntaxError("Unexpected token")), false);
 });
 
 function makeDepotDownloaderDir(files: Array<{ name: string; mtimeMs: number }>): string {

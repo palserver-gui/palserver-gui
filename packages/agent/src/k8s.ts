@@ -18,7 +18,6 @@ import {
   writeFileInPod,
 } from "./k8s-files.js";
 import { mergeEnginePatch } from "./engine-ini-merge.js";
-import { imageDigest, registryImageDigest } from "./image-digest.js";
 
 /**
  * k8s backend driver.
@@ -930,52 +929,6 @@ export async function rolloutRestart(
     Math.max(1, options.timeoutMs ?? 15_000),
     "Kubernetes StatefulSet rollout request timed out",
   );
-}
-
-/** Read the image digest running in the Pod and compare it with the registry
- * digest for the StatefulSet image tag. */
-export function inspectK8sImageVersion(
-  statefulSet: k8s.V1StatefulSet,
-  pod: k8s.V1Pod | null,
-): { image: string | null; current: string | null } {
-  const containerName = selectStatefulSetContainerName(statefulSet);
-  const container = statefulSet.spec?.template?.spec?.containers?.find(
-    (entry) => entry.name === containerName,
-  );
-  const image = container?.image ?? null;
-  if (!image) return { image: null, current: null };
-  const status = pod?.status?.containerStatuses?.find(
-    (entry) => entry.name === containerName,
-  );
-  return {
-    image,
-    current: imageDigest(status?.imageID) ?? imageDigest(image),
-  };
-}
-
-export async function imageVersionDigests(rec: InstanceRecord): Promise<{
-  current: string | null;
-  latest: string | null;
-}> {
-  const kc = loadKubeConfig();
-  const appsApi = kc.makeApiClient(k8s.AppsV1Api);
-  const coreApi = kc.makeApiClient(k8s.CoreV1Api);
-  const sts = await appsApi.readNamespacedStatefulSet({ name: rec.k8sStatefulSet!, namespace: rec.k8sNamespace! });
-  const podName = await findPodName(
-    coreApi,
-    rec.k8sNamespace!,
-    rec.k8sStatefulSet!,
-    sts.metadata?.uid,
-  ).catch(() => null);
-  const pod = podName
-    ? await coreApi.readNamespacedPod({
-        name: podName,
-        namespace: rec.k8sNamespace!,
-      }).catch(() => null)
-    : null;
-  const { image, current } = inspectK8sImageVersion(sts, pod);
-  if (!image) return { current: null, latest: null };
-  return { current, latest: await registryImageDigest(image) };
 }
 
 /**
