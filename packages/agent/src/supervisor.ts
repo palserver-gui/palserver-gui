@@ -14,7 +14,7 @@ import { rest } from "./restapi.js";
 import { saveWorld } from "./world-save.js";
 import { getPalDefenderConfig } from "./paldefender-config.js";
 import { newestPalDefenderLogLines } from "./native.js";
-import { cachedVersionSummary, refreshImageVersionSummary } from "./version.js";
+import { cachedVersionSummary, refreshInstalledManifests } from "./version.js";
 import { emitAgentEvent } from "./events.js";
 
 /**
@@ -80,7 +80,7 @@ export type UpdateAvailabilityReader = (
   rec: InstanceRecord,
   ctx: DriverContext,
 ) => ReturnType<typeof cachedVersionSummary>;
-export type ImageVersionRefresher = typeof refreshImageVersionSummary;
+export type InstalledManifestsRefresher = typeof refreshInstalledManifests;
 
 const emptyState = (): SupervisorState => ({
   wasRunning: false,
@@ -105,15 +105,12 @@ export class RestartSupervisor {
     private driverFor: (rec: InstanceRecord) => ServerDriver,
     private updateBeforeStart?: UpdateRestartAction,
     private readUpdateSummary: UpdateAvailabilityReader = cachedVersionSummary,
-    private refreshImageSummary: ImageVersionRefresher = refreshImageVersionSummary,
+    private refreshInstalled: InstalledManifestsRefresher = refreshInstalledManifests,
   ) {}
 
   async noteRuntimeStarted(rec: InstanceRecord, ctx: DriverContext): Promise<void> {
     try {
-      await this.refreshImageSummary(rec, ctx, {
-        runtimeRunning: true,
-        force: true,
-      });
+      await this.refreshInstalled(rec, ctx);
     } catch {
       // Runtime readiness is authoritative; version evidence is best-effort.
     }
@@ -372,7 +369,6 @@ export class RestartSupervisor {
     // native 由 native driver 直接發精準的生命週期事件(starting/running/exited/crash,見 native.ts);
     // 這裡的輪詢轉移只給 docker/k8s 兜底(它們沒有 child handle / REST 探測那條路)。
     if (rec.backend !== "native") this.emitStatusTransition(rec.id, status);
-    await this.refreshImageSummary(rec, ctx, { runtimeRunning: status === "running" });
     await this.emitUpdateTransition(rec, ctx, policy, status);
 
     if (status !== "running") {

@@ -8,12 +8,11 @@ import { DEFAULT_RESTART_POLICY, type RestartPolicy } from "@palserver/shared";
 import {
   RestartSupervisor,
   dailyFireKey,
-  type ImageVersionRefresher,
+  type InstalledManifestsRefresher,
   type UpdateAvailabilityReader,
   type UpdateRestartAction,
 } from "./supervisor.js";
 import { newestPalDefenderLogLines } from "./native.js";
-import { compareImageDigests } from "./version.js";
 import type { ServerDriver } from "./driver.js";
 import type { InstanceRecord, InstanceStore } from "./store.js";
 
@@ -129,7 +128,7 @@ async function rig(opts: {
   onShutdown: (api: RigApi) => void;
   onUpdate?: UpdateRestartAction;
   updateAvailable?: boolean;
-  onImageRefresh?: ImageVersionRefresher;
+  onManifestRefresh?: InstalledManifestsRefresher;
 }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "palsup-"));
   seedState(tmp);
@@ -178,13 +177,13 @@ async function rig(opts: {
     () => driver,
     opts.onUpdate,
     readUpdateSummary,
-    opts.onImageRefresh,
+    opts.onManifestRefresh,
   );
   return { tmp, rec, driver, supervisor, server, spawns: () => spawns };
 }
 interface RigApi { tmp: string; killOld: () => void; takeover: () => void; spawns: () => number }
 
-test("post-start image refresh is best-effort", async () => {
+test("post-start manifest refresh is best-effort", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "palrefresh-"));
   const rec = { id: "refresh-safe", backend: "k8s", settings: {} } as unknown as InstanceRecord;
   const store = { list: () => [rec], instanceDir: () => tmp } as unknown as InstanceStore;
@@ -206,7 +205,7 @@ test("post-start image refresh is best-effort", async () => {
 
 test("restart downloads a detected native update before starting", { timeout: 60_000 }, async () => {
   let updateCalls = 0;
-  let imageRefreshes = 0;
+  let manifestRefreshes = 0;
   const rigged = await rig({
     onShutdown: (api) => api.killOld(),
     updateAvailable: true,
@@ -214,11 +213,8 @@ test("restart downloads a detected native update before starting", { timeout: 60
       updateCalls++;
       assert.equal(rigged.spawns(), 0, "新版下載完成前不得啟動伺服器");
     },
-    onImageRefresh: async (_rec, _ctx, options) => {
-      imageRefreshes++;
-      assert.ok(options);
-      assert.equal(options.runtimeRunning, true);
-      assert.equal(options.force, true);
+    onManifestRefresh: async () => {
+      manifestRefreshes++;
     },
   });
   const { tmp, rec, driver, supervisor, server, spawns } = rigged;
@@ -228,7 +224,7 @@ test("restart downloads a detected native update before starting", { timeout: 60
   server.close();
   assert.equal(updateCalls, 1, "偵測到新版時重啟前必須下載一次");
   assert.equal(spawns(), 1, "下載完成後才啟動伺服器");
-  assert.equal(imageRefreshes, 1, "成功啟動後必須強制刷新 image digest");
+  assert.equal(manifestRefreshes, 1, "成功啟動後必須重新讀取已安裝的清單");
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -337,12 +333,6 @@ test("auto update fires once on false-to-true and is throttled afterwards", { ti
   server.close();
   assert.equal(updateCalls, 1, "新版只應觸發一次自動更新");
   fs.rmSync(tmp, { recursive: true, force: true });
-});
-
-test("image digest comparison returns update, current, or unknown", () => {
-  assert.equal(compareImageDigests("sha256:old", "sha256:new"), true);
-  assert.equal(compareImageDigests("sha256:same", "sha256:same"), false);
-  assert.equal(compareImageDigests(null, "sha256:new"), null);
 });
 
 /** 等待期間伺服器被手動重啟接手(runtimeId 變了)→ 取消排程重啟,不碰新程序。 */
