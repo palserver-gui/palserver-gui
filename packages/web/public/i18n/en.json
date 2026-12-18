@@ -249,6 +249,7 @@
   "開啟 Lua 模組資料夾": "Open Lua mods folder",
   "尚無 Lua 模組。先安裝 UE4SS,之後就能在此上傳與管理模組。": "No Lua mods yet. Install UE4SS first; then you can upload and manage mods here.",
   "尚無 Lua 模組。用上方的「開啟 Lua 模組資料夾」上傳模組資料夾。": "No Lua mods yet. Use \"Open Lua mods folder\" above to upload mod folders.",
+  "尚無 Lua 模組。把模組資料夾放進伺服器資料卷的 Pal/Binaries/Win64/ue4ss/Mods 後重新整理。": "No Lua mods yet. Put mod folders into Pal/Binaries/Win64/ue4ss/Mods on the server volume, then refresh.",
   "Pak 模組": "Pak mods",
   "開啟 Paks 資料夾": "Open Paks folder",
   "Steam Workshop 模組(官方模組系統)": "Steam Workshop Mods (official mod system)",
@@ -2145,5 +2146,12 @@
   "存檔快照裡找不到這個據點 — 到公會分頁「從存檔刷新」重掃一次。": "This base isn't in the save snapshot — open the Guild tab and use \"Refresh from Save\".",
   "測試版(Beta)可能不穩定,但含較新的功能(例如玩家細節 API)。\n\n確定要安裝最新測試版嗎?": "Beta builds can be unstable but include newer features (such as the player detail API).\n\nInstall the latest beta?",
   "雕像類型": "Effigy type",
-  "摧毀據點無法復原。\n\n確定要執行 findbases {argv} 嗎?": "Destroying a base cannot be undone.\n\nRun findbases {argv}?"
+  "摧毀據點無法復原。\n\n確定要執行 findbases {argv} 嗎?": "Destroying a base cannot be undone.\n\nRun findbases {argv}?",
+  "「玩家細節(查看帕魯/背包)」需要 v1.8.0 以上的測試版才支援。": "Player detail (Pals/inventory viewer) needs beta v1.8.0 or later.",
+  "重啟伺服器後生效": "Takes effect after the server restarts",
+  "請先啟動伺服器": "Start the server first",
+  "伺服器未運行:docker/k8s 的模組安裝與停用需要容器在運行中才能傳輸檔案,請先啟動伺服器。": "Server is not running: installing or toggling mods on docker/k8s needs the container up so files can be transferred. Start the server first.",
+  "已停用,重啟伺服器後生效。": "Disabled. Takes effect after the server restarts.",
+  "已啟用,重啟伺服器後生效。": "Enabled. Takes effect after the server restarts.",
+  "安裝、更新或停用後,重啟伺服器才會生效。": "Installs, updates and toggles take effect after the server restarts."
 }

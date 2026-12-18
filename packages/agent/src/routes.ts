@@ -1391,7 +1391,7 @@ export function registerRoutes(
     if (rec.backend === "native" && await isRunning(rec)) {
       return reply.code(409).send({ error: "請先停止伺服器再停用或啟用模組(執行中時 DLL 被鎖定)" });
     }
-    setModEnabled(rec, ctxOf(rec), component, enabled);
+    await setModEnabled(rec, ctxOf(rec), component, enabled);
     return getModsStatus(rec, ctxOf(rec));
   });
 
@@ -1411,7 +1411,7 @@ export function registerRoutes(
   app.post("/api/instances/:id/mods/lua-toggle", async (req) => {
     const rec = getOr404((req.params as { id: string }).id);
     const body = z.object({ name: z.string(), enabled: z.boolean() }).parse(req.body);
-    setLuaModEnabled(rec, ctxOf(rec), body.name, body.enabled);
+    await setLuaModEnabled(rec, ctxOf(rec), body.name, body.enabled);
     return await getModsStatus(rec, ctxOf(rec));
   });
 

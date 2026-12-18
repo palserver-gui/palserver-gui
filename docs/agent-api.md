@@ -168,10 +168,10 @@ HTTP 狀態碼。
 | `POST /api/instances/:id/boss-respawns/install` | — (贊助限定 `boss-respawn`) | `{ installed: "boss-reporter", version, applied }` | 純伺服器端 UE4SS Lua 模組；執行中會回 409 |
 | `POST /api/instances/:id/boss-respawns/uninstall` | — (贊助限定 `boss-respawn`) | `{ removed: "boss-reporter" }` | |
 | `GET /api/instances/:id/mods` | — | 型別 `ModsStatus`(ue4ss/paldefender/luaMods/pakMods) | |
-| `POST /api/instances/:id/mods/:component/enabled` | `:component` ∈ `ue4ss`/`paldefender`；body `{ enabled }` | 更新後 `ModsStatus` | 暫時停用/啟用（改名主 DLL,不刪檔）；native 執行中回 409 |
+| `POST /api/instances/:id/mods/:component/enabled` | `:component` ∈ `ue4ss`/`paldefender`；body `{ enabled }` | 更新後 `ModsStatus` | 暫時停用/啟用（改名主 DLL,不刪檔）；native 執行中回 409；docker/k8s 需容器在運行中 |
 | `POST /api/instances/:id/mods/:component/install` | `:component` ∈ `ue4ss`/`paldefender`；body `{ channel? }`(stable/beta) | 安裝結果 | native 執行中需先停止；docker/k8s 需容器在跑 |
 | `POST /api/instances/:id/mods/:component/uninstall` | `:component` ∈ `ue4ss`/`paldefender` | `{ removed: component }` | 執行中回 409(檔案被鎖定) |
-| `POST /api/instances/:id/mods/lua-toggle` | `{ name, enabled }` | 更新後 `ModsStatus` | 切換單一 UE4SS Lua mod |
+| `POST /api/instances/:id/mods/lua-toggle` | `{ name, enabled }` | 更新後 `ModsStatus` | 切換單一 UE4SS Lua mod(改 mods.txt)；docker/k8s 需容器在運行中 |
 | `DELETE /api/instances/:id/pak-mods` | `?name` | `204` | |
 | `GET /api/instances/:id/pak-mods` | — | `{ mods: [] }` | 跨平台(native/docker/k8s)，UE 引擎原生載入 |
 | `POST /api/instances/:id/pak-mods/toggle` | `{ name, enabled }` | `{ toggled: name, enabled }` | |

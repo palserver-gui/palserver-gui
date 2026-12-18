@@ -7,7 +7,7 @@ import type { InstanceRecord } from "./store.js";
 import { serverPlatform } from "./platform.js";
 import { serverRoot } from "./native.js";
 import * as dockerOps from "./docker.js";
-import { execInPod, readFileInPod, writeFileBytesInPod, makeDirInPod, deletePathInPod } from "./k8s-files.js";
+import { execInPod, readFileInPod, writeFileBytesInPod, writeFileInPod, makeDirInPod, deletePathInPod, resolvePodPath } from "./k8s-files.js";
 import { safeExtractZip } from "./zip-extract.js";
 
 /**
@@ -64,6 +64,10 @@ const CONTAINER_INSTALL_DIR = "/palworld";
 const CONTAINER_WIN64_DIR = `${CONTAINER_INSTALL_DIR}/Pal/Binaries/Win64`;
 /** k8s writeFileInPod 需要 resolvePodPath 相對路徑（會加 /palworld 前綴）。 */
 const POD_WIN64_REL = "Pal/Binaries/Win64";
+/** 安裝 marker 在容器/Pod 內的位置(與 native 的 win64 目錄同構)。 */
+const POD_MARKER_REL = "Pal/Binaries/Win64/.palserver-mods.json";
+/** 容器/Pod 內 UE4SS 的 Lua 模組目錄:新式 ue4ss/Mods 優先,其次舊式平鋪 Mods(與 native 同序)。 */
+const CONTAINER_MODS_DIRS = [`${CONTAINER_WIN64_DIR}/ue4ss/Mods`, `${CONTAINER_WIN64_DIR}/Mods`];
 
 /** docker/k8s 下用 exec 偵測檔案是否存在。 */
 async function fileExistsInRuntime(rec: InstanceRecord, filePath: string): Promise<boolean> {
@@ -149,6 +153,63 @@ const DEFAULT_MOD_FILES: Record<ModComponent, string[]> = {
 
 const DISABLED_SUFFIX = ".palserver-disabled";
 
+/** 改名後的檔名(尾碼只加一次)。 */
+export function disabledName(name: string): string {
+  return name.endsWith(DISABLED_SUFFIX) ? name : name + DISABLED_SUFFIX;
+}
+
+/** k8s/docker 共用的 mv argv:把 rel(相對容器根,如 Pal/Binaries/Win64/X.dll)
+ *  在啟用/停用間改名。argv 原樣進容器,路徑用 /palworld 絕對形式。 */
+export function renameCommandArgs(rel: string, enable: boolean): string[] {
+  const from = enable ? disabledName(rel) : rel;
+  const to = enable ? rel : disabledName(rel);
+  return ["mv", resolvePodPath(from), resolvePodPath(to)];
+}
+
+/** 「目前是否啟用」的三態計算(active 優先,與 native componentState 同構);
+ *  兩者皆無 = 未安裝(null)。 */
+export function enabledFromFiles(active: boolean, disabled: boolean): boolean | null {
+  if (active) return true;
+  return disabled ? false : null;
+}
+
+/** runtime 缺席錯誤判定:k8s = podOf 的「找不到運行中的 game-server Pod」;
+ *  docker = findContainer 的「找不到容器」,或對停止/暫停容器 exec 的 409。 */
+export function isPodMissingError(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  if (e.message.includes("找不到運行中的 game-server Pod") || e.message.includes("找不到容器")) {
+    return true;
+  }
+  // dockerode/docker-modem 對停止/暫停容器 exec 以 409 回報(訊息形如
+  // "(HTTP code 409) container stopped/paused - Container <id> is not running",
+  // 帶 statusCode:409)。exec 路徑上 docker 的 409 只有缺席/未運行兩種,
+  // 以 statusCode 判定誤配面可控。
+  const sc = (e as Error & { statusCode?: number }).statusCode;
+  return sc === 409 || /is not running/i.test(e.message);
+}
+
+/** Pod/容器缺席時的人話 409:讓使用者知道下一步是啟動伺服器,而非 exec 技術錯誤。 */
+export function podMissingError(backend: "docker" | "k8s"): Error {
+  const what = backend === "docker" ? "容器未運行" : "伺服器未運行";
+  return Object.assign(new Error(`${what}:請先啟動伺服器再管理模組`), { statusCode: 409 });
+}
+
+/** 容器/Pod 內的 exec 路徑測試(-f 檔案、-d 目錄)——與 fileExistsInRuntime 不同,缺席時**不吞錯**:
+ *  runtime 缺席錯誤轉 409 人話上拋,其餘 exec 錯誤視為「路徑不存在」。
+ *  docker 腳必須用 exit-code 檢查版(execInContainerChecked):無檢查版的
+ *  `test` 結果會被無視,一切路徑「都存在」→ 停用/啟用假成功。 */
+async function execTestInRuntime(rec: InstanceRecord, absPath: string, flag: "-f" | "-d" = "-f"): Promise<boolean> {
+  const args = ["test", flag, absPath];
+  try {
+    if (rec.backend === "docker") await dockerOps.execInContainerChecked(rec, args);
+    else await execInPod(rec, args);
+    return true;
+  } catch (e) {
+    if (isPodMissingError(e)) throw podMissingError(rec.backend === "docker" ? "docker" : "k8s");
+    return false;
+  }
+}
+
 /** 各元件「停用時改名」的目標 DLL(相對 win64)。 */
 const DISABLE_TARGETS: Record<ModComponent, string[]> = {
   ue4ss: ["UE4SS.dll", "ue4ss/UE4SS.dll", "UE4SS/UE4SS.dll"],
@@ -167,11 +228,30 @@ function componentState(root: string, component: ModComponent): { installed: boo
 
 /** 暫時停用/重新啟用(不刪任何檔):把主 DLL 改名加 .palserver-disabled 尾碼。
  *  改版日的安全退路 —— 移除會連使用者的 Lua 模組一起刪,停用不會。
- *  僅支援 native Windows(檔案就在本機);需伺服器停止(DLL 鎖定)。 */
-export function setModEnabled(rec: InstanceRecord, ctx: DriverContext, component: ModComponent, enabled: boolean): void {
+ *  native Windows:檔案在本機,需伺服器停止(DLL 鎖定),改名後下次啟動生效。
+ *  docker/k8s:檔案在容器/Pod 內,需伺服器**運行中**(exec 改名),同樣重啟後生效。 */
+export async function setModEnabled(
+  rec: InstanceRecord,
+  ctx: DriverContext,
+  component: ModComponent,
+  enabled: boolean,
+): Promise<void> {
+  // docker/k8s: exec into the container/Pod (PVC 持久,改名跨 Pod 重啟保留)。
+  if (rec.backend === "docker" || rec.backend === "k8s") {
+    for (const rel of DISABLE_TARGETS[component]) {
+      // rel 是「相對 win64」路徑;renameCommandArgs 的契約是 Pod 相對路徑(帶
+      // Pal/Binaries/Win64 前綴),缺這層會解析成 /palworld/PalDefender.dll。
+      const podRel = `${POD_WIN64_REL}/${rel}`;
+      const active = await execTestInRuntime(rec, `${CONTAINER_WIN64_DIR}/${rel}`);
+      const disabled = await execTestInRuntime(rec, `${CONTAINER_WIN64_DIR}/${rel}${DISABLED_SUFFIX}`);
+      if (enabled && disabled) await execInRuntime(rec, renameCommandArgs(podRel, true));
+      if (!enabled && active) await execInRuntime(rec, renameCommandArgs(podRel, false));
+    }
+    return;
+  }
   if (rec.backend !== "native" || serverPlatform(rec) !== "windows") {
     throw Object.assign(
-      new Error("停用/啟用僅支援原生模式的 Windows 伺服器(含 Linux 上以 Wine 執行的 Windows binary)"),
+      new Error("停用/啟用僅支援原生模式或 docker/k8s 後端的 Windows 伺服器(含 Linux 上以 Wine 執行的 Windows binary)"),
       { statusCode: 409 },
     );
   }
@@ -182,6 +262,40 @@ export function setModEnabled(rec: InstanceRecord, ctx: DriverContext, component
     if (enabled && fs.existsSync(off)) fs.renameSync(off, active);
     if (!enabled && fs.existsSync(active)) fs.renameSync(active, off);
   }
+}
+
+/** 容器/Pod 內執行一條命令並回 stdout;runtime 缺席錯誤轉 409 人話。docker 用 exit-code 檢查版,
+ *  命令失敗(如 mv 目標不存在)如實上拋,不假成功。 */
+async function execInRuntime(rec: InstanceRecord, args: string[]): Promise<string> {
+  try {
+    if (rec.backend === "docker") return await dockerOps.execInContainerChecked(rec, args);
+    return await execInPod(rec, args);
+  } catch (e) {
+    if (isPodMissingError(e)) throw podMissingError(rec.backend === "docker" ? "docker" : "k8s");
+    throw e;
+  }
+}
+
+/** marker 讀寫的 backend 分流:docker 走 execInContainer base64(寫)／cat(讀),
+ *  k8s 走 k8s-files 專用 API(writeFileBytesInPod/readFileInPod 走 podOf,不支援 docker)。 */
+async function writeMarkerInRuntime(rec: InstanceRecord, rel: string, data: Buffer): Promise<void> {
+  if (rec.backend === "docker") {
+    const b64 = data.toString("base64");
+    await dockerOps.execInContainerChecked(rec, [
+      "sh",
+      "-c",
+      `echo '${b64}' | base64 -d > '${resolvePodPath(rel)}'`,
+    ]);
+  } else {
+    await writeFileBytesInPod(rec, rel, data);
+  }
+}
+
+async function readMarkerInRuntime(rec: InstanceRecord, rel: string): Promise<string> {
+  if (rec.backend === "docker") {
+    return await dockerOps.execInContainerChecked(rec, ["cat", resolvePodPath(rel)]);
+  }
+  return await readFileInPod(rec, rel);
 }
 
 export async function getModsStatus(rec: InstanceRecord, ctx: DriverContext): Promise<ModsStatus> {
@@ -201,19 +315,61 @@ export async function getModsStatus(rec: InstanceRecord, ctx: DriverContext): Pr
   }
 
   // docker/k8s: 容器/Pod 內 exec 偵測（host fs 看不到容器內的 Win64 目錄）。
+  // Pod 缺席（伺服器停機）時優雅降級：回 supported:false＋人話 reason，GUI 據此
+  // 顯示「請先啟動伺服器」引導——不擲 500 打碎整頁。
   if (rec.backend === "docker" || rec.backend === "k8s") {
-    const paldefenderInstalled = await fileExistsInRuntime(rec, `${CONTAINER_WIN64_DIR}/PalDefender.dll`);
-    const ue4ssInstalled =
-      await fileExistsInRuntime(rec, `${CONTAINER_WIN64_DIR}/ue4ss/UE4SS.dll`) ||
-      await fileExistsInRuntime(rec, `${CONTAINER_WIN64_DIR}/UE4SS.dll`);
-    return {
-      supported: true,
-      ue4ss: { installed: ue4ssInstalled, version: null },
-      paldefender: { installed: paldefenderInstalled, version: null },
+    const empty: ModsStatus = {
+      supported: false,
+      serverInstalled: true,
+      ue4ss: { installed: false, version: null },
+      paldefender: { installed: false, version: null },
       luaMods: [],
       luaModsDir: null,
       pakMods: [],
     };
+    try {
+      const pdActive = await execTestInRuntime(rec, `${CONTAINER_WIN64_DIR}/PalDefender.dll`);
+      const pdDisabled = await execTestInRuntime(
+        rec,
+        `${CONTAINER_WIN64_DIR}/PalDefender.dll.palserver-disabled`,
+      );
+      const ue4ssActive =
+        (await execTestInRuntime(rec, `${CONTAINER_WIN64_DIR}/ue4ss/UE4SS.dll`)) ||
+        (await execTestInRuntime(rec, `${CONTAINER_WIN64_DIR}/UE4SS.dll`));
+      const ue4ssDisabled =
+        (await execTestInRuntime(rec, `${CONTAINER_WIN64_DIR}/ue4ss/UE4SS.dll.palserver-disabled`)) ||
+        (await execTestInRuntime(rec, `${CONTAINER_WIN64_DIR}/UE4SS.dll.palserver-disabled`));
+      const pdEnabled = enabledFromFiles(pdActive, pdDisabled);
+      const ue4ssEnabled = enabledFromFiles(ue4ssActive, ue4ssDisabled);
+      // marker 在 Pod 內（install 時寫入）；讀不到（舊安裝/首次）回 null。
+      let marker: ModsMarker = {};
+      try {
+        marker = JSON.parse(await readMarkerInRuntime(rec, POD_MARKER_REL)) as ModsMarker;
+      } catch { /* 無 marker = 舊安裝或 Pod 缺席路徑已被上層轉譯 */ }
+      return {
+        supported: true,
+        serverInstalled: true,
+        ue4ss: {
+          installed: ue4ssEnabled !== null,
+          version: marker.ue4ss ?? null,
+          enabled: ue4ssEnabled ?? undefined,
+        },
+        paldefender: {
+          installed: pdEnabled !== null,
+          version: marker.paldefender ?? null,
+          enabled: pdEnabled ?? undefined,
+        },
+        // Lua 模組清單同樣在容器/Pod 內;沒有主機資料夾可開,luaModsDir 維持 null。
+        luaMods: await listLuaModsInRuntime(rec),
+        luaModsDir: null,
+        pakMods: [],
+      };
+    } catch (e) {
+      if (isPodMissingError(e) || (e instanceof Error && e.message.includes("請先啟動伺服器"))) {
+        return { ...empty, supported: false, reason: (e as Error).message };
+      }
+      throw e;
+    }
   }
 
   const root = serverRoot(rec, ctx);
@@ -244,7 +400,8 @@ export async function getModsStatus(rec: InstanceRecord, ctx: DriverContext): Pr
 function listLuaMods(root: string): { name: string; enabled: boolean }[] {
   const dir = ue4ssModsDir(root);
   if (!fs.existsSync(dir)) return [];
-  const enabledFromTxt = parseModsTxt(root);
+  const modsTxt = path.join(dir, "mods.txt");
+  const enabledFromTxt = parseModsTxt(fs.existsSync(modsTxt) ? fs.readFileSync(modsTxt, "utf8") : "");
   return fs
     .readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isDirectory() && e.name !== "shared")
@@ -256,11 +413,10 @@ function listLuaMods(root: string): { name: string; enabled: boolean }[] {
     }));
 }
 
-function parseModsTxt(root: string): Map<string, boolean> {
+/** mods.txt 的旗標行(`模組名 : 1|0`);native 與 docker/k8s 共用同一個解析。 */
+export function parseModsTxt(text: string): Map<string, boolean> {
   const result = new Map<string, boolean>();
-  const file = path.join(ue4ssModsDir(root), "mods.txt");
-  if (!fs.existsSync(file)) return result;
-  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+  for (const line of text.split("\n")) {
     const match = line.trim().match(/^([\w-]+)\s*:\s*([01])$/);
     if (match) result.set(match[1], match[2] === "1");
   }
@@ -284,27 +440,106 @@ function listPakMods(root: string): string[] {
   return results;
 }
 
-export function setLuaModEnabled(
-  rec: InstanceRecord,
-  ctx: DriverContext,
-  name: string,
-  enabled: boolean,
-): void {
-  const root = serverRoot(rec, ctx);
-  const modDir = path.join(ue4ssModsDir(root), name);
-  if (!/^[\w-]+$/.test(name) || !fs.existsSync(modDir)) {
-    throw Object.assign(new Error(`unknown lua mod: ${name}`), { statusCode: 404 });
+/** 容器/Pod 內 UE4SS 的 Lua 模組目錄(新式優先,其次舊式平鋪)。UE4SS 未安裝時沿用新式路徑:
+ *  狀態查詢列出空清單,啟停回 404 unknown lua mod。 */
+async function luaModsDirInRuntime(rec: InstanceRecord): Promise<string> {
+  for (const dir of CONTAINER_MODS_DIRS) {
+    if (await execTestInRuntime(rec, dir, "-d")) return dir;
   }
-  // enabled.txt overrides mods.txt, so clear it when disabling.
-  if (!enabled) fs.rmSync(path.join(modDir, "enabled.txt"), { force: true });
+  return CONTAINER_MODS_DIRS[0];
+}
 
-  const file = path.join(ue4ssModsDir(root), "mods.txt");
-  const lines = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n") : [];
+/** 一次 exec 取回 Lua 模組清單:每個模組資料夾一行「名稱 1|0」(1 = 資料夾內有 enabled.txt),
+ *  接一列 --- 與 mods.txt 內容。語法取 busybox/dash/bash 的交集;目錄不存在時輸出空。
+ *  整支腳本維持單行:Windows 的命令列傳參吃不下列參數裡的換行。 */
+export function luaListingArgs(dir: string): string[] {
+  return [
+    "sh",
+    "-c",
+    [
+      'cd "$1" 2>/dev/null || exit 0;',
+      'for d in */; do d=${d%/}; [ -d "$d" ] || continue; [ "$d" = shared ] && continue;',
+      'if [ -f "$d/enabled.txt" ]; then echo "$d 1"; else echo "$d 0"; fi; done;',
+      "echo ---;",
+      "cat mods.txt 2>/dev/null || true",
+    ].join(" "),
+    "sh",
+    dir,
+  ];
+}
+
+/** luaListingArgs 輸出的解析:enabled.txt 或 mods.txt 任一說啟用即啟用(與 native listLuaMods 同構)。 */
+export function parseLuaListing(stdout: string): { name: string; enabled: boolean }[] {
+  const lines = stdout.split("\n");
+  const separator = lines.indexOf("---");
+  const rows = separator < 0 ? lines : lines.slice(0, separator);
+  const flags = parseModsTxt((separator < 0 ? [] : lines.slice(separator + 1)).join("\n"));
+  return rows
+    .filter(Boolean)
+    .map((row) => {
+      const cut = row.lastIndexOf(" ");
+      const name = cut < 0 ? row : row.slice(0, cut);
+      const marker = cut < 0 ? "" : row.slice(cut + 1);
+      return { name, enabled: marker === "1" || flags.get(name) === true };
+    });
+}
+
+async function listLuaModsInRuntime(rec: InstanceRecord): Promise<{ name: string; enabled: boolean }[]> {
+  return parseLuaListing(await execInRuntime(rec, luaListingArgs(await luaModsDirInRuntime(rec))));
+}
+
+/** 把 mods.txt 內容換成 name 的新啟停狀態:既有旗標行原地改,沒有就插在最前面。
+ *  previous 為 null 代表檔案還不存在。native 與 docker/k8s 共用。 */
+export function luaFlagLines(previous: string | null, name: string, enabled: boolean): string {
+  const lines = previous === null ? [] : previous.split("\n");
   const flag = `${name} : ${enabled ? 1 : 0}`;
   const idx = lines.findIndex((l) => l.trim().startsWith(`${name} `) || l.trim().startsWith(`${name}:`));
   if (idx >= 0) lines[idx] = flag;
   else lines.unshift(flag);
-  fs.writeFileSync(file, lines.join("\n"));
+  return lines.join("\n");
+}
+
+/** Lua 模組啟停(UE4SS):改 mods.txt 的旗標,停用時一併移除模組資料夾的 enabled.txt
+ *  (enabled.txt 蓋過 mods.txt)。native 改本機檔案;docker/k8s 走容器/Pod 內 exec,
+ *  需伺服器運行中。UE4SS 只在啟動時讀 mods.txt,兩種後端都是重啟伺服器後生效。 */
+export async function setLuaModEnabled(
+  rec: InstanceRecord,
+  ctx: DriverContext,
+  name: string,
+  enabled: boolean,
+): Promise<void> {
+  const unknown = () => Object.assign(new Error(`unknown lua mod: ${name}`), { statusCode: 404 });
+  if (!/^[\w-]+$/.test(name)) throw unknown();
+  if (rec.backend === "docker" || rec.backend === "k8s") {
+    const dir = await luaModsDirInRuntime(rec);
+    const modDir = `${dir}/${name}`;
+    if (!(await execTestInRuntime(rec, modDir, "-d"))) throw unknown();
+    // k8s 的檔案讀寫 API 吃 Pod 相對路徑;docker 直接用容器內絕對路徑。
+    const file = `${dir}/mods.txt`;
+    const rel = file.slice(CONTAINER_INSTALL_DIR.length + 1);
+    const previous = !(await execTestInRuntime(rec, file))
+      ? null
+      : rec.backend === "docker"
+        ? await execInRuntime(rec, ["cat", file])
+        : await readFileInPod(rec, rel);
+    const next = luaFlagLines(previous, name, enabled);
+    if (rec.backend === "docker") {
+      const b64 = Buffer.from(next, "utf8").toString("base64");
+      await execInRuntime(rec, ["sh", "-c", `echo '${b64}' | base64 -d > '${file}'`]);
+    } else {
+      await writeFileInPod(rec, rel, next);
+    }
+    // enabled.txt overrides mods.txt, so clear it when disabling.
+    if (!enabled) await execInRuntime(rec, ["rm", "-f", `${modDir}/enabled.txt`]);
+    return;
+  }
+  const dir = ue4ssModsDir(serverRoot(rec, ctx));
+  if (!fs.existsSync(path.join(dir, name))) throw unknown();
+  // enabled.txt overrides mods.txt, so clear it when disabling.
+  if (!enabled) fs.rmSync(path.join(dir, name, "enabled.txt"), { force: true });
+  const file = path.join(dir, "mods.txt");
+  const previous = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  fs.writeFileSync(file, luaFlagLines(previous, name, enabled));
 }
 
 interface GitRelease {
@@ -547,6 +782,16 @@ async function installComponentInRuntime(
 
   // Clean up host temp.
   fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  // 寫安裝 marker 進容器/Pod(與 native 同構,供 status 回報 version 顯示「有新版」)。
+  // 先讀後寫合併,保留另一元件的欄位。
+  let marker: ModsMarker = {};
+  try {
+    marker = JSON.parse(await readMarkerInRuntime(rec, POD_MARKER_REL)) as ModsMarker;
+  } catch { /* 無 marker = 首次安裝 */ }
+  marker[component] = version;
+  marker.files = { ...(marker.files ?? {}), [component]: files };
+  await writeMarkerInRuntime(rec, POD_MARKER_REL, Buffer.from(JSON.stringify(marker, null, 2)));
   return { version };
 }
 
