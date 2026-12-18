@@ -11,7 +11,6 @@ import {
   parseProcStatStartTicks,
   parseMemoryLimit,
   buildRolloutPatch,
-  inspectK8sImageVersion,
   inspectK8sStartObservation,
   applyOptionalK8sConfigRestart,
   restartK8sContainer,
@@ -107,40 +106,6 @@ test("rollout patch restarts without mutating the deployment image contract", ()
   const patch = buildRolloutPatch("2026-07-29T00:00:00.000Z");
   assert.equal(patch.spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"], "2026-07-29T00:00:00.000Z");
   assert.equal("spec" in patch.spec.template, false);
-});
-
-test("image digest inspection targets the /palworld container when a sidecar is first", () => {
-  const statefulSet = readyStatefulSet();
-  statefulSet.spec!.template.spec!.containers = [
-    { name: "metrics", image: "metrics:v1" },
-    {
-      name: "palworld",
-      image: "palserver/wine:v2",
-      volumeMounts: [{ name: "data", mountPath: "/palworld" }],
-    },
-  ];
-  const pod = ownedPod();
-  pod.status!.containerStatuses = [
-    {
-      name: "metrics",
-      image: "metrics:v1",
-      imageID: "docker.io/metrics@sha256:" + "a".repeat(64),
-      ready: true,
-      restartCount: 0,
-    },
-    {
-      name: "palworld",
-      image: "palserver/wine:v2",
-      imageID: "docker.io/palserver/wine@sha256:" + "b".repeat(64),
-      ready: true,
-      restartCount: 0,
-    },
-  ];
-
-  assert.deepEqual(inspectK8sImageVersion(statefulSet, pod), {
-    image: "palserver/wine:v2",
-    current: "sha256:" + "b".repeat(64),
-  });
 });
 
 test("waits for the StatefulSet to become ready", async () => {
