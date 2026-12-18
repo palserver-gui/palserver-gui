@@ -249,6 +249,7 @@
   "開啟 Lua 模組資料夾": "Open Lua mods folder",
   "尚無 Lua 模組。先安裝 UE4SS,之後就能在此上傳與管理模組。": "No Lua mods yet. Install UE4SS first; then you can upload and manage mods here.",
   "尚無 Lua 模組。用上方的「開啟 Lua 模組資料夾」上傳模組資料夾。": "No Lua mods yet. Use \"Open Lua mods folder\" above to upload mod folders.",
+  "尚無 Lua 模組。把模組資料夾放進伺服器資料卷的 Pal/Binaries/Win64/ue4ss/Mods 後重新整理。": "No Lua mods yet. Put mod folders into Pal/Binaries/Win64/ue4ss/Mods on the server volume, then refresh.",
   "Pak 模組": "Pak mods",
   "開啟 Paks 資料夾": "Open Paks folder",
   "Steam Workshop 模組(官方模組系統)": "Steam Workshop Mods (official mod system)",

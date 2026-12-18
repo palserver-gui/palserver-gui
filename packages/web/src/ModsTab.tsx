@@ -132,6 +132,10 @@ export function ModsTab({
   const toggle = async (name: string, enabled: boolean) => {
     try {
       setMods(await client.toggleLuaMod(instanceId, name, enabled));
+      // docker/k8s 同樣要重啟才載入新狀態(UE4SS 只在啟動時讀 mods.txt)。
+      if (!requiresStopped) {
+        setNotice(t(enabled === false ? "已停用,重啟伺服器後生效。" : "已啟用,重啟伺服器後生效。"));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -206,20 +210,25 @@ export function ModsTab({
       <div className={card}>
         <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="text-sm font-extrabold text-ink-muted">{t("Lua 模組(UE4SS)")}</h3>
-          <button
-            className={`${btnGhost} inline-flex items-center gap-1.5`}
-            onClick={() => setBrowsing(mods.luaModsDir!)}
-            disabled={mods.luaModsDir === null}
-            title={mods.luaModsDir ?? t("先安裝 UE4SS")}
-          >
-            <FiFolder className="size-4" /> {t("開啟 Lua 模組資料夾")}
-          </button>
+          {/* docker/k8s 的伺服器檔案在容器內,沒有主機資料夾可開:不顯示按鈕。 */}
+          {(mods.luaModsDir !== null || requiresStopped) && (
+            <button
+              className={`${btnGhost} inline-flex items-center gap-1.5`}
+              onClick={() => setBrowsing(mods.luaModsDir!)}
+              disabled={mods.luaModsDir === null}
+              title={mods.luaModsDir ?? t("先安裝 UE4SS")}
+            >
+              <FiFolder className="size-4" /> {t("開啟 Lua 模組資料夾")}
+            </button>
+          )}
         </div>
         {mods.luaMods.length === 0 ? (
           <EmptyState compact>
-            {mods.luaModsDir === null
-              ? t("尚無 Lua 模組。先安裝 UE4SS,之後就能在此上傳與管理模組。")
-              : t("尚無 Lua 模組。用上方的「開啟 Lua 模組資料夾」上傳模組資料夾。")}
+            {mods.luaModsDir !== null
+              ? t("尚無 Lua 模組。用上方的「開啟 Lua 模組資料夾」上傳模組資料夾。")
+              : requiresStopped
+                ? t("尚無 Lua 模組。先安裝 UE4SS,之後就能在此上傳與管理模組。")
+                : t("尚無 Lua 模組。把模組資料夾放進伺服器資料卷的 Pal/Binaries/Win64/ue4ss/Mods 後重新整理。")}
           </EmptyState>
         ) : (
           <div className="flex flex-col divide-y divide-line">

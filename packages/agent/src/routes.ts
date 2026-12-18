@@ -1411,7 +1411,7 @@ export function registerRoutes(
   app.post("/api/instances/:id/mods/lua-toggle", async (req) => {
     const rec = getOr404((req.params as { id: string }).id);
     const body = z.object({ name: z.string(), enabled: z.boolean() }).parse(req.body);
-    setLuaModEnabled(rec, ctxOf(rec), body.name, body.enabled);
+    await setLuaModEnabled(rec, ctxOf(rec), body.name, body.enabled);
     return await getModsStatus(rec, ctxOf(rec));
   });
 

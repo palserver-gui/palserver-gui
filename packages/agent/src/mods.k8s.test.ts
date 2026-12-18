@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,11 +7,15 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   setModEnabled,
+  setLuaModEnabled,
   disabledName,
   renameCommandArgs,
   enabledFromFiles,
   isPodMissingError,
   podMissingError,
+  parseLuaListing,
+  luaFlagLines,
+  luaListingArgs,
 } from "./mods.js";
 import type { InstanceRecord } from "./store.js";
 
@@ -63,12 +68,13 @@ describe("setModEnabled async 契約（k8s/docker 不假成功的前提）", () 
     assert.ok(p instanceof Promise, "setModEnabled 必須是 async 函式");
     return p;
   });
-  it("routes.ts 呼叫點帶 await（缺 await＝路由先回成功、mv 幕後執行＝假成功）", () => {
+  it("routes.ts 呼叫點帶 await（缺 await＝路由先回成功、容器內操作幕後執行＝假成功）", () => {
     const routes = fs.readFileSync(
       path.join(path.dirname(fileURLToPath(import.meta.url)), "routes.ts"),
       "utf8",
     );
     assert.match(routes, /await\s+setModEnabled/);
+    assert.match(routes, /await\s+setLuaModEnabled/);
   });
 });
 
@@ -125,5 +131,79 @@ describe("Pod 缺席錯誤 — 409 人話轉譯", () => {
     assert.match(k.message, /啟動/);
     assert.equal(d.statusCode, 409);
     assert.match(d.message, /啟動/);
+  });
+});
+
+describe("Lua 模組啟停 — mods.txt 改寫與容器內清單解析", () => {
+  it("luaFlagLines:既有旗標行原地改、其餘行不動;沒有旗標行就插在最前面", () => {
+    assert.equal(luaFlagLines("Other : 1\nBetaMod : 0\n", "BetaMod", true), "Other : 1\nBetaMod : 1\n");
+    assert.equal(luaFlagLines(null, "BetaMod", false), "BetaMod : 0");
+  });
+  it("parseLuaListing:enabled.txt 或 mods.txt 任一說啟用即啟用,資料夾名含空格也完整保留", () => {
+    const stdout = [
+      "AlphaMod 1",
+      "BetaMod 0",
+      "GammaMod 0",
+      "Delta Mod 0",
+      "---",
+      "AlphaMod : 0",
+      "BetaMod : 1",
+      "GammaMod : 0",
+    ].join("\n");
+    assert.deepEqual(parseLuaListing(stdout), [
+      { name: "AlphaMod", enabled: true },
+      { name: "BetaMod", enabled: true },
+      { name: "GammaMod", enabled: false },
+      { name: "Delta Mod", enabled: false },
+    ]);
+    assert.deepEqual(parseLuaListing(""), []);
+    assert.deepEqual(parseLuaListing("---\n"), []);
+  });
+});
+
+// 腳本用本機 sh 實跑驗輸出(容器內是 busybox/dash/bash,語法取交集);沒有 sh 的機器略過。
+const hasSh = spawnSync("sh", ["-c", "exit 0"]).status === 0;
+
+describe("luaListingArgs — 實跑 sh", { skip: hasSh ? false : "沒有 sh" }, () => {
+  it("列出模組資料夾與 enabled.txt、略過 shared、附上 mods.txt;目錄不存在時輸出空", () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mods-lua-"));
+    try {
+      const mods = path.join(tmp, "Mods");
+      for (const name of ["AlphaMod", "shared"]) fs.mkdirSync(path.join(mods, name), { recursive: true });
+      fs.writeFileSync(path.join(mods, "AlphaMod", "enabled.txt"), "");
+      fs.writeFileSync(path.join(mods, "mods.txt"), "AlphaMod : 0\n");
+      // 腳本寫成檔案再跑:Windows 的 MSYS 會改寫含萬用字元的命令列參數,不能直接經 -c 傳。
+      const [, , script] = luaListingArgs(mods);
+      const scriptFile = path.join(tmp, "list.sh");
+      fs.writeFileSync(scriptFile, script);
+      const posix = (p: string) => p.replace(/\\/g, "/");
+      const run = (dir: string) =>
+        spawnSync("sh", [posix(scriptFile), posix(dir)], { encoding: "utf8" }).stdout;
+      assert.deepEqual(parseLuaListing(run(mods)), [{ name: "AlphaMod", enabled: true }]);
+      assert.deepEqual(parseLuaListing(run(path.join(tmp, "missing"))), []);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("setLuaModEnabled native (wine) — 既有行為", () => {
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "mods-lua-"));
+    fs.mkdirSync(path.join(win64(), "ue4ss", "Mods", "MyMod"), { recursive: true });
+  });
+  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  it("停用:mods.txt 旗標改 0 並移除 enabled.txt;啟用:旗標改 1;未知模組回 404", async () => {
+    const mods = path.join(win64(), "ue4ss", "Mods");
+    const modsTxt = path.join(mods, "mods.txt");
+    fs.writeFileSync(path.join(mods, "MyMod", "enabled.txt"), "");
+    fs.writeFileSync(modsTxt, "Other : 1\nMyMod : 1\n");
+    await setLuaModEnabled(nativeRec(), ctx(), "MyMod", false);
+    assert.equal(fs.readFileSync(modsTxt, "utf8"), "Other : 1\nMyMod : 0\n");
+    assert.equal(fs.existsSync(path.join(mods, "MyMod", "enabled.txt")), false);
+    await setLuaModEnabled(nativeRec(), ctx(), "MyMod", true);
+    assert.equal(fs.readFileSync(modsTxt, "utf8"), "Other : 1\nMyMod : 1\n");
+    await assert.rejects(setLuaModEnabled(nativeRec(), ctx(), "Nope", true), /unknown lua mod/);
   });
 });
