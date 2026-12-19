@@ -510,7 +510,16 @@ async function handleLicenseExtend(req: Request, env: Env): Promise<Response> {
  * 簽章:header x-signature-sha256 = HMAC-SHA256(rawBody, BMC_WEBHOOK_SECRET) 的 hex。
  * ──────────────────────────────────────────────────────────────────────── */
 
-const RENEW_GRACE_DAYS = 33; // 月費 + 幾天寬限:每次續訂事件把效期推到這麼久之後
+const RENEW_GRACE_DAYS = 33; // 月費 + 幾天寬限:事件沒帶當期結束時間時,效期推到這麼久之後
+const PERIOD_GRACE_DAYS = 3; // 當期結束後再多給幾天,等下一期的扣款事件進來
+
+/** 這次事件該給到哪天:BMC 的 current_period_end(秒)＋寬限,年費就拿到一整年;
+ *  沒帶或比較短時退回 now＋33 天。 */
+function bmcExpiryMs(data: Record<string, unknown>, nowMs: number): number {
+  const periodEnd = Number(data.current_period_end) * 1000;
+  const fromPeriod = Number.isFinite(periodEnd) ? periodEnd + PERIOD_GRACE_DAYS * 86400_000 : 0;
+  return Math.max(nowMs + RENEW_GRACE_DAYS * 86400_000, fromPeriod);
+}
 
 async function hmacHex(secret: string, body: string): Promise<string> {
   const key = await crypto.subtle.importKey(
@@ -752,16 +761,21 @@ async function handleBmcWebhook(req: Request, env: Env): Promise<Response> {
     return json({ ok: true, type, email, action: "let-expire" });
   }
 
-  // active:找/建這個 email 的碼,把效期推到 now + 寬限。
-  const expiresAt = new Date(now.getTime() + RENEW_GRACE_DAYS * 86400_000).toISOString();
-  const existing = await env.DB.prepare("SELECT code FROM licenses WHERE email = ?1 LIMIT 1")
+  // active:找/建這個 email 的碼,把效期推到當期結束＋寬限(見 bmcExpiryMs)。
+  const expiresMs = bmcExpiryMs(data, now.getTime());
+  const expiresAt = new Date(expiresMs).toISOString();
+  const existing = await env.DB.prepare("SELECT code, expires_at FROM licenses WHERE email = ?1 LIMIT 1")
     .bind(email)
-    .first<{ code: string }>();
+    .first<{ code: string; expires_at: string | null }>();
 
   if (existing) {
-    await env.DB.prepare("UPDATE licenses SET expires_at = ?1 WHERE code = ?2")
-      .bind(expiresAt, existing.code)
-      .run();
+    // 只延不縮:後台手動多給的天數,不會被下一次續訂蓋掉。
+    const current = existing.expires_at ? Date.parse(existing.expires_at) : 0;
+    if (current < expiresMs) {
+      await env.DB.prepare("UPDATE licenses SET expires_at = ?1 WHERE code = ?2")
+        .bind(expiresAt, existing.code)
+        .run();
+    }
     return json({ ok: true, type, email, action: "renewed", code: existing.code });
   }
 
